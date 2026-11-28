@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Private design docs and agent instructions (kept local, not published)
+docs/
+GLOSSARY.md
+CLAUDE.md
+
+# Local signing material (never commit)
+*.p12
+*.cer
+*.keychain-db
