@@ -38,20 +38,28 @@ final class CaptureCoordinator {
             Log.capture.info("No display under the cursor; using the main display \(displayID, privacy: .public)")
         }
 
+        let captured: CapturedImage
         do {
-            let captured = try await capturer.captureDisplay(displayID)
-            ShutterSound.play()
+            captured = try await capturer.captureDisplay(displayID)
+        } catch {
+            Log.capture.error("Capture failed: \(error.localizedDescription, privacy: .public)")
+            if ScreenCapturer.isPermissionError(error) {
+                PermissionGate.showAccessNeededAlert()
+            } else {
+                showFailureAlert(title: "Couldn't take the screenshot", error: error)
+            }
+            return
+        }
+
+        ShutterSound.play()
+        do {
             let (url, pngData) = try await Self.encodeAndSave(captured, to: library)
             Clipboard.copyImage(pngData: pngData)
             Toast.show("Copied", below: statusItem)
             Log.capture.info("Saved screenshot of display \(displayID, privacy: .public) (\(captured.image.width, privacy: .public)x\(captured.image.height, privacy: .public) px) to \(url.path, privacy: .public)")
         } catch {
-            Log.capture.error("Screenshot failed: \(error.localizedDescription, privacy: .public)")
-            if ScreenCapturer.isPermissionError(error) {
-                PermissionGate.showAccessNeededAlert()
-            } else {
-                showSaveFailedAlert(error)
-            }
+            Log.capture.error("Save failed: \(error.localizedDescription, privacy: .public)")
+            showFailureAlert(title: "Couldn't save the screenshot", error: error)
         }
     }
 
@@ -74,10 +82,10 @@ final class CaptureCoordinator {
         }
     }
 
-    private func showSaveFailedAlert(_ error: Error) {
+    private func showFailureAlert(title: String, error: Error) {
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = "Couldn't save the screenshot"
+        alert.messageText = title
         alert.informativeText = error.localizedDescription
         alert.runModal()
     }
