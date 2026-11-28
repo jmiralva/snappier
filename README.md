@@ -2,7 +2,7 @@
 
 A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. No subscription, no cloud, no accounts: captures live in a local folder.
 
-> **Status:** in design. The v1 spec is settled; the app is not built yet.
+> **Status:** early development. The first piece works: a menu bar app that captures the full screen, saves it, and copies it. It isn't ready for everyday use yet.
 
 ## What it does (v1)
 
@@ -19,7 +19,7 @@ A small, free macOS menu bar app for screenshots and short screen recordings, wi
 - The latest macOS (Snappier targets only the current release)
 - Xcode, to build from source
 
-Build and install instructions will land here once there's something to build.
+Step-by-step build and install instructions will land here before v1.
 
 ## Inspired by Zappy
 
