@@ -1,0 +1,38 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// A captured screenshot plus the display scale it was captured at.
+/// `@unchecked Sendable` because `CGImage` is immutable.
+public struct CapturedImage: @unchecked Sendable {
+    public let image: CGImage
+    public let scale: CGFloat
+    public let capturedAt: Date
+
+    public init(image: CGImage, scale: CGFloat, capturedAt: Date) {
+        self.image = image
+        self.scale = scale
+        self.capturedAt = capturedAt
+    }
+}
+
+public enum ImageEncoding {
+    /// Encodes `image` as PNG at full pixel size, tagging DPI as `72 * scale`
+    /// so Retina captures report their point size correctly. The image's own
+    /// color space is preserved.
+    public static func png(from image: CGImage, scale: CGFloat) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, UTType.png.identifier as CFString, 1, nil
+        ) else { return nil }
+        let dpi = 72.0 * Double(scale)
+        let properties: [CFString: Any] = [
+            kCGImagePropertyDPIWidth: dpi,
+            kCGImagePropertyDPIHeight: dpi,
+        ]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+}
