@@ -15,6 +15,16 @@ public struct CapturedImage: @unchecked Sendable {
         self.scale = scale
         self.capturedAt = capturedAt
     }
+
+    /// Crops to `rect` in image pixels (top-left origin), clamped to the image bounds.
+    /// Keeps `scale` and `capturedAt`. Returns nil if the clamped rect is empty.
+    public func cropped(toPixels rect: CGRect) -> CapturedImage? {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let clamped = rect.intersection(bounds)
+        guard !clamped.isNull, !clamped.isEmpty else { return nil }
+        guard let cropped = image.cropping(to: clamped.integral) else { return nil }
+        return CapturedImage(image: cropped, scale: scale, capturedAt: capturedAt)
+    }
 }
 
 public enum ImageEncoding {

@@ -4,17 +4,6 @@ import ImageIO
 import Testing
 @testable import SnappierCore
 
-private func makeImage(width: Int, height: Int) -> CGImage {
-    let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    let context = CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-    return context.makeImage()!
-}
-
 private func dpi(_ data: Data) throws -> Double {
     let src = try #require(CGImageSourceCreateWithData(data as CFData, nil))
     let props = try #require(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
@@ -35,4 +24,11 @@ private func dpi(_ data: Data) throws -> Double {
 @Test(arguments: [0, -1, CGFloat.nan, CGFloat.infinity])
 func invalidScaleReturnsNil(scale: CGFloat) {
     #expect(ImageEncoding.png(from: makeImage(width: 4, height: 2), scale: scale) == nil)
+}
+
+@Test func cropKeepsScaleAndClampsToImage() throws {
+    let captured = CapturedImage(image: makeImage(width: 4, height: 2), scale: 2, capturedAt: date("2026-11-27T16:45:03Z"))
+    let cropped = try #require(captured.cropped(toPixels: CGRect(x: 3, y: 0, width: 5, height: 5)))
+    #expect(cropped.image.width == 1 && cropped.image.height == 2 && cropped.scale == 2)
+    #expect(captured.cropped(toPixels: CGRect(x: 10, y: 10, width: 2, height: 2)) == nil)
 }
