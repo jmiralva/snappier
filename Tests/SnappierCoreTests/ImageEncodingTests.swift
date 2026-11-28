@@ -31,3 +31,8 @@ private func dpi(_ data: Data) throws -> Double {
     let data = try #require(ImageEncoding.png(from: makeImage(width: 4, height: 2), scale: 1))
     #expect(abs(try dpi(data) - 72) < 0.1)
 }
+
+@Test(arguments: [0, -1, CGFloat.nan, CGFloat.infinity])
+func invalidScaleReturnsNil(scale: CGFloat) {
+    #expect(ImageEncoding.png(from: makeImage(width: 4, height: 2), scale: scale) == nil)
+}

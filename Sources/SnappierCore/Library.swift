@@ -32,12 +32,24 @@ public struct Library: Sendable {
         return url
     }
 
+    /// How many names `saveScreenshot` tries before giving up.
+    public static let maxSaveAttempts = 20
+
     /// Writes a PNG into the folder, creating the folder if it is missing.
-    /// Never overwrites an existing file.
+    /// Never overwrites an existing file. If another capture takes the chosen
+    /// name first, retries with the next free " (n)" name, up to
+    /// `maxSaveAttempts`, then rethrows.
     public func saveScreenshot(_ pngData: Data, capturedAt date: Date) throws -> URL {
         try ensureFolderExists()
-        let url = try nextURL(for: date, kind: .screenshot)
-        try pngData.write(to: url, options: .withoutOverwriting)
-        return url
+        var attempt = 1
+        while true {
+            let url = try nextURL(for: date, kind: .screenshot)
+            do {
+                try pngData.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch CocoaError.fileWriteFileExists where attempt < Self.maxSaveAttempts {
+                attempt += 1
+            }
+        }
     }
 }

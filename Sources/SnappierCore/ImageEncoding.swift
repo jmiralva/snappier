@@ -20,8 +20,9 @@ public struct CapturedImage: @unchecked Sendable {
 public enum ImageEncoding {
     /// Encodes `image` as PNG at full pixel size, tagging DPI as `72 * scale`
     /// so Retina captures report their point size correctly. The image's own
-    /// color space is preserved.
+    /// color space is preserved. Returns nil if `scale` is not a positive finite number.
     public static func png(from image: CGImage, scale: CGFloat) -> Data? {
+        guard scale.isFinite, scale > 0 else { return nil }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             data, UTType.png.identifier as CFString, 1, nil

@@ -34,3 +34,23 @@ private func tmp() -> URL {
     _ = try lib.saveScreenshot(Data([1]), capturedAt: .now)
     #expect(FileManager.default.fileExists(atPath: folder.path))
 }
+
+@Test func thirdCaptureInSameSecondGetsSuffixThree() throws {
+    let folder = tmp(); defer { try? FileManager.default.removeItem(at: folder) }
+    let lib = Library(folder: folder); let d = date("2026-11-27T16:45:03Z")
+    _ = try lib.saveScreenshot(Data([1]), capturedAt: d)
+    _ = try lib.saveScreenshot(Data([2]), capturedAt: d)
+    let third = try lib.saveScreenshot(Data([3]), capturedAt: d)
+    #expect(third.lastPathComponent == CaptureNaming.baseName(for: d) + " (3).png")
+}
+
+@Test func concurrentSavesInSameSecondAllLand() async throws {
+    let folder = tmp(); defer { try? FileManager.default.removeItem(at: folder) }
+    let lib = Library(folder: folder); let d = date("2026-11-27T16:45:03Z")
+    let urls = try await withThrowingTaskGroup(of: URL.self) { group in
+        for i in 0..<8 { group.addTask { try lib.saveScreenshot(Data([UInt8(i)]), capturedAt: d) } }
+        return try await group.reduce(into: [URL]()) { $0.append($1) }
+    }
+    #expect(Set(urls).count == 8)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 8)
+}
