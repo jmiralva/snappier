@@ -18,7 +18,7 @@ final class CaptureCoordinator {
         }
     }
 
-    enum AreaError: LocalizedError {
+    enum StageError: LocalizedError {
         case noDisplays
         case cropFailed
 
@@ -64,22 +64,7 @@ final class CaptureCoordinator {
     /// or the whole display on `Space`.
     func captureArea() async {
         await run {
-            let started = ContinuousClock.now
-            let screens: [(id: CGDirectDisplayID, frame: CGRect)] = NSScreen.screens.compactMap { screen in
-                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-                return number.map { (CGDirectDisplayID($0.uint32Value), screen.frame) }
-            }
-            let images = try await capturer.captureDisplays(screens.map(\.id))
-            let displays = screens.compactMap { screen in
-                images[screen.id].map { FrozenDisplay(displayID: screen.id, frame: screen.frame, captured: $0) }
-            }
-            if displays.count < screens.count {
-                Log.capture.error("\(screens.count - displays.count, privacy: .public) display(s) had no image; leaving them out of the Overlay")
-            }
-            guard !displays.isEmpty else { throw AreaError.noDisplays }
-            let frozenMilliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
-            Log.capture.info("Overlay frozen in \(frozenMilliseconds, privacy: .public) ms")
-
+            let displays = try await freezeDisplays()
             let outcome = await OverlayController(displays: displays, mode: .area).run()
             switch outcome {
             case .selection(let displayID, let localRect):
@@ -90,7 +75,7 @@ final class CaptureCoordinator {
                     scale: frozen.captured.scale
                 )
                 Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
-                guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw AreaError.cropFailed }
+                guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw StageError.cropFailed }
                 return cropped
             case .wholeDisplay(let displayID):
                 Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
@@ -100,6 +85,67 @@ final class CaptureCoordinator {
                 return nil
             }
         }
+    }
+
+    /// Freezes every display under the Overlay, highlights the window under
+    /// the cursor, and captures the clicked window live.
+    func captureWindow() async {
+        await run {
+            // Only windows ScreenCaptureKit can capture are offered for hover.
+            // The fetch runs while the displays freeze.
+            let capturer = self.capturer
+            async let shareableIDs = capturer.shareableWindowIDs()
+            let entries = CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements],
+                kCGNullWindowID
+            ) as? [[String: Any]] ?? []
+            let parsed = WindowList.parse(
+                entries,
+                primaryHeight: NSScreen.screens.first?.frame.height ?? 0,
+                excludingPID: getpid()
+            )
+            let displays = try await freezeDisplays()
+            let shareable = try await shareableIDs
+            let windows = parsed.filter { shareable.contains($0.id) }
+            Log.capture.info("Window list: \(windows.count, privacy: .public) capturable windows")
+
+            let controller = OverlayController(displays: displays, mode: .window(windows))
+            let outcome = await controller.run()
+            switch outcome {
+            case .window(let info):
+                // The Overlay has just handed activation back. Capturing the
+                // previous app's own window before it is active again would
+                // show it inactive, with grey traffic lights.
+                if let previousApp = controller.previousApp, previousApp.processIdentifier == info.ownerPID {
+                    await ActivationWait().run(for: previousApp, timeout: .milliseconds(500))
+                }
+                Log.capture.info("Capturing window \(info.id, privacy: .public)")
+                return try await capturer.captureWindow(info.id)
+            case .selection, .wholeDisplay, .cancelled:
+                Log.capture.info("Window capture cancelled")
+                return nil
+            }
+        }
+    }
+
+    /// Captures every display as it looks now, for the Overlay to show.
+    private func freezeDisplays() async throws -> [FrozenDisplay] {
+        let started = ContinuousClock.now
+        let screens: [(id: CGDirectDisplayID, frame: CGRect)] = NSScreen.screens.compactMap { screen in
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return number.map { (CGDirectDisplayID($0.uint32Value), screen.frame) }
+        }
+        let images = try await capturer.captureDisplays(screens.map(\.id))
+        let displays = screens.compactMap { screen in
+            images[screen.id].map { FrozenDisplay(displayID: screen.id, frame: screen.frame, captured: $0) }
+        }
+        if displays.count < screens.count {
+            Log.capture.error("\(screens.count - displays.count, privacy: .public) display(s) had no image; leaving them out of the Overlay")
+        }
+        guard !displays.isEmpty else { throw StageError.noDisplays }
+        let frozenMilliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
+        Log.capture.info("Overlay frozen in \(frozenMilliseconds, privacy: .public) ms")
+        return displays
     }
 
     /// The single entry for every capture mode. `stage` returns the captured
@@ -164,5 +210,53 @@ final class CaptureCoordinator {
         alert.messageText = title
         alert.informativeText = error.localizedDescription
         alert.runModal()
+    }
+}
+
+/// Waits until an app is active again, or until a timeout, whichever comes
+/// first. Returns right away if the app is already active.
+@MainActor
+private final class ActivationWait {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var observer: NSObjectProtocol?
+    private var timeoutTask: Task<Void, Never>?
+
+    func run(for app: NSRunningApplication, timeout: Duration) async {
+        guard !app.isActive else { return }
+        let pid = app.processIdentifier
+        let started = ContinuousClock.now
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.continuation = continuation
+            observer = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard activated?.processIdentifier == pid else { return }
+                MainActor.assumeIsolated { self?.finish() }
+            }
+            timeoutTask = Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                guard !Task.isCancelled else { return }
+                self?.finish()
+            }
+            // It may have become active before the observer was added.
+            if app.isActive { finish() }
+        }
+        Log.capture.info("Waited \(Int((ContinuousClock.now - started) / .milliseconds(1)), privacy: .public) ms for the previous app to reactivate")
+    }
+
+    /// Removes the observer and timeout and resumes `run`. Later calls are ignored.
+    private func finish() {
+        guard let continuation else { return }
+        self.continuation = nil
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        observer = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        continuation.resume()
     }
 }

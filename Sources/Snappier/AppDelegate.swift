@@ -22,7 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let coordinator = self?.captureCoordinator else { return }
             Task { await coordinator.captureArea() }
         }
-        let onCaptureWindow: @MainActor () -> Void = { Log.app.info("Capture window requested") }
+        let onCaptureWindow: @MainActor () -> Void = { [weak self] in
+            guard let coordinator = self?.captureCoordinator else { return }
+            Task { await coordinator.captureWindow() }
+        }
         let statusItemController = StatusItemController(
             onCaptureArea: onCaptureArea,
             onCaptureWindow: onCaptureWindow,

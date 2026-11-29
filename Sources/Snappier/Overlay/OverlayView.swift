@@ -16,15 +16,20 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewDidBeginDrag(_ view: OverlayView)
     /// The drag that began in this view ended without closing the Overlay.
     func overlayViewDidEndDrag(_ view: OverlayView)
+    /// Window mode: the cursor moved, with or without the button down.
+    func overlayViewDidMoveCursor(_ view: OverlayView)
+    /// Window mode: a click ended in this view.
+    func overlayViewDidClick(_ view: OverlayView)
 }
 
-/// Shows one display's frozen image, dimmed except for the Selection, and
-/// turns mouse and key events into Selections. Its coordinates are
-/// display-local points with a bottom-left origin, because its window
-/// exactly covers the display.
+/// Shows one display's frozen image, dimmed except for the Selection (Area)
+/// or the hovered window (Window), and turns mouse and key events into
+/// Selections or clicks. Its coordinates are display-local points with a
+/// bottom-left origin, because its window exactly covers the display.
 final class OverlayView: NSView {
     private static let dimColor = NSColor.black.withAlphaComponent(0.4).cgColor
     private static let selectionBorderWidth: CGFloat = 1
+    private static let windowBorderWidth: CGFloat = 1.5
     /// From the cursor to the magnifier's nearest corner, on each axis.
     private static let magnifierOffset: CGFloat = 16
     /// From the magnifier's bottom to the readout's top.
@@ -49,6 +54,17 @@ final class OverlayView: NSView {
     private var dragStart: CGPoint?
     /// The Selection being dragged. `nil` when there is none.
     private var selection: CGRect?
+    /// Window mode: set by `mouseDown`, so only a click that began here counts.
+    private var isClickPending = false
+
+    /// Window mode: the hovered window's frame in AppKit global points, or
+    /// `nil`. A window spanning several displays is set on each of their views.
+    var hoveredWindowFrame: CGRect? {
+        didSet {
+            guard hoveredWindowFrame != oldValue else { return }
+            updatePaths()
+        }
+    }
 
     /// Set while a drag that began on another display is in progress, so
     /// this view shows no magnifier then.
@@ -83,7 +99,7 @@ final class OverlayView: NSView {
 
         borderLayer.fillColor = nil
         borderLayer.strokeColor = Theme.accent.cgColor
-        borderLayer.lineWidth = Self.selectionBorderWidth
+        borderLayer.lineWidth = borderWidth
         borderLayer.contentsScale = scale
 
         // The magnifier group starts hidden; it shows once the cursor is known
@@ -116,6 +132,8 @@ final class OverlayView: NSView {
     /// Crosshair in Area mode, arrow in Window mode.
     var cursor: NSCursor { isAreaMode ? .crosshair : .arrow }
 
+    private var borderWidth: CGFloat { isAreaMode ? Self.selectionBorderWidth : Self.windowBorderWidth }
+
     // MARK: - Layers
 
     override func layout() {
@@ -133,7 +151,8 @@ final class OverlayView: NSView {
         CATransaction.commit()
     }
 
-    /// Redraws the dim (with a hole for the Selection) and the Selection's border.
+    /// Redraws the dim (with a hole for the Selection or the hovered window)
+    /// and its border.
     private func updatePaths() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -142,6 +161,10 @@ final class OverlayView: NSView {
     }
 
     private func updatePathsWithoutAnimation() {
+        guard isAreaMode else {
+            updateWindowPathsWithoutAnimation()
+            return
+        }
         let dimPath = CGMutablePath()
         dimPath.addRect(bounds)
         if let selection, !selection.isEmpty {
@@ -152,6 +175,28 @@ final class OverlayView: NSView {
             borderLayer.path = CGPath(rect: selection.insetBy(dx: -outset, dy: -outset), transform: nil)
         } else {
             borderLayer.path = nil
+        }
+        dimLayer.path = dimPath
+    }
+
+    /// Window mode: cuts this display's part of the hovered window out of the
+    /// dim and borders it. The border runs just outside the whole window, so
+    /// on a window spanning two displays each shows its own sides of it.
+    private func updateWindowPathsWithoutAnimation() {
+        let dimPath = CGMutablePath()
+        dimPath.addRect(bounds)
+        borderLayer.path = nil
+        if let hoveredWindowFrame {
+            let local = hoveredWindowFrame.offsetBy(dx: -frozen.frame.minX, dy: -frozen.frame.minY)
+            let hole = local.intersection(bounds)
+            if !hole.isNull, !hole.isEmpty {
+                dimPath.addRect(hole)
+            }
+            let outset = Self.windowBorderWidth / 2
+            let border = local.insetBy(dx: -outset, dy: -outset)
+            if border.intersects(bounds) {
+                borderLayer.path = CGPath(rect: border, transform: nil)
+            }
         }
         dimLayer.path = dimPath
     }
@@ -248,6 +293,9 @@ final class OverlayView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         cursor.set()
+        if !isAreaMode {
+            delegate?.overlayViewDidMoveCursor(self)
+        }
         // A drag sends `mouseDragged` instead, but guard anyway: during a
         // drag only its own handler places the magnifier.
         guard isAreaMode, dragStart == nil else { return }
@@ -275,7 +323,10 @@ final class OverlayView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        guard isAreaMode else { return }
+        guard isAreaMode else {
+            isClickPending = true
+            return
+        }
         dragStart = SelectionGeometry.clamp(localPoint(of: event), to: bounds)
         selection = nil
         updatePaths()
@@ -284,6 +335,11 @@ final class OverlayView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if !isAreaMode {
+            // No `mouseMoved` arrives while the button is down, but the
+            // highlight must still follow the cursor to where it will be released.
+            delegate?.overlayViewDidMoveCursor(self)
+        }
         guard isAreaMode, let dragStart else { return }
         // AppKit keeps sending drags to this view even when the cursor is
         // over another display; `rect` clamps the Selection to this one.
@@ -294,6 +350,10 @@ final class OverlayView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if !isAreaMode, isClickPending {
+            isClickPending = false
+            delegate?.overlayViewDidClick(self)
+        }
         guard isAreaMode, let dragStart else { return }
         let rect = SelectionGeometry.rect(from: dragStart, to: localPoint(of: event), within: bounds)
         self.dragStart = nil

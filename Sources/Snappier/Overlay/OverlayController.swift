@@ -17,6 +17,10 @@ final class OverlayController: OverlayViewDelegate {
 
     private let displays: [FrozenDisplay]
     private let mode: OverlayMode
+    /// Window mode: the windows offered for hover, front to back. Empty in Area mode.
+    private let hoverableWindows: [WindowInfo]
+    /// Window mode: the frontmost window under the cursor, if any.
+    private var hoveredWindow: WindowInfo?
     private var windows: [OverlayWindow] = []
     private var observers: [NSObjectProtocol] = []
     private var activationTimeoutTask: Task<Void, Never>?
@@ -27,6 +31,11 @@ final class OverlayController: OverlayViewDelegate {
     init(displays: [FrozenDisplay], mode: OverlayMode) {
         self.displays = displays
         self.mode = mode
+        if case .window(let windows) = mode {
+            hoverableWindows = windows
+        } else {
+            hoverableWindows = []
+        }
     }
 
     /// Shows the Overlay and returns once it has closed. Resolves exactly once;
@@ -64,10 +73,12 @@ final class OverlayController: OverlayViewDelegate {
         let keyWindow = windows[keyIndex]
         keyWindow.makeKeyAndOrderFront(nil)
         keyWindow.overlayView.cursor.set()
-        // Show the magnifier under the cursor without waiting for it to move.
+        // Show the magnifier, or light up the window, under the cursor
+        // without waiting for it to move.
         for window in windows {
             window.overlayView.updateMagnifierFromMouseLocation()
         }
+        updateHoveredWindow()
 
         observe(NSApplication.didResignActiveNotification) { controller in
             // The user switched away (⌘⇥, a notification click): leave
@@ -94,6 +105,20 @@ final class OverlayController: OverlayViewDelegate {
             }
         }
         observers.append(token)
+    }
+
+    // MARK: - Window mode
+
+    /// Finds the window under the cursor and tells every display's view, so
+    /// each one highlights its part of it.
+    private func updateHoveredWindow() {
+        guard case .window = mode else { return }
+        let hovered = WindowList.topmost(at: NSEvent.mouseLocation, in: hoverableWindows)
+        guard hovered != hoveredWindow else { return }
+        hoveredWindow = hovered
+        for window in windows {
+            window.overlayView.hoveredWindowFrame = hovered?.frame
+        }
     }
 
     // MARK: - Finishing
@@ -170,5 +195,17 @@ final class OverlayController: OverlayViewDelegate {
         for window in windows {
             window.overlayView.isMagnifierSuppressed = false
         }
+    }
+
+    func overlayViewDidMoveCursor(_ view: OverlayView) {
+        updateHoveredWindow()
+    }
+
+    /// Captures the window under the cursor at mouse-up. Where there's no
+    /// window, nothing happens and the Overlay stays open.
+    func overlayViewDidClick(_ view: OverlayView) {
+        updateHoveredWindow()
+        guard let hoveredWindow else { return }
+        finish(.window(hoveredWindow))
     }
 }

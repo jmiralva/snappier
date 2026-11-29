@@ -8,7 +8,8 @@ import SnappierCore
 ///
 /// ScreenCaptureKit objects never leave this actor: callers pass display and
 /// window IDs in and get `CapturedImage`s back. Display captures reuse one
-/// cached `SCShareableContent`, so a capture doesn't wait for a fresh fetch.
+/// cached `SCShareableContent`, so a capture doesn't wait for a fresh fetch;
+/// window lookups always fetch fresh content.
 actor ScreenCapturer {
     enum CaptureError: LocalizedError {
         case displayNotFound(CGDirectDisplayID)
@@ -96,8 +97,31 @@ actor ScreenCapturer {
         Set(try await SCShareableContent.current.windows.map(\.windowID))
     }
 
+    /// Captures one window live: the whole window even where others cover it,
+    /// without its shadow, and with its rounded corners left transparent.
+    /// Always fetches fresh content, since windows come and go.
     func captureWindow(_ id: CGWindowID) async throws -> CapturedImage {
-        throw CaptureError.windowNotFound(id)
+        let content = try await SCShareableContent.current
+        guard let window = content.windows.first(where: { $0.windowID == id }) else {
+            throw CaptureError.windowNotFound(id)
+        }
+
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let info = SCShareableContent.info(for: filter)
+        let scale = CGFloat(info.pointPixelScale)
+
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int((info.contentRect.width * scale).rounded())
+        configuration.height = Int((info.contentRect.height * scale).rounded())
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.shouldBeOpaque = false
+
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: filter,
+            configuration: configuration
+        )
+        return CapturedImage(image: image, scale: scale, capturedAt: Date())
     }
 
     // MARK: - Content cache
