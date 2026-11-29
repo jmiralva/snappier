@@ -116,9 +116,10 @@ final class CaptureCoordinator {
             let outcome = await controller.run()
             switch outcome {
             case .window(let info):
-                // The Overlay has just handed activation back. Capturing the
-                // previous app's own window before it is active again would
-                // show it inactive, with grey traffic lights.
+                // The previous app normally stayed active under the Overlay;
+                // if the Overlay had to hand activation back, capturing that
+                // app's own window before it is active again would show it
+                // inactive, with grey traffic lights.
                 if let previousApp = controller.previousApp, previousApp.processIdentifier == info.ownerPID {
                     await ActivationWait().run(for: previousApp, timeout: .milliseconds(500))
                 }
