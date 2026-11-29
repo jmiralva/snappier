@@ -30,14 +30,17 @@ enum PermissionGate {
     }
 
     static func showAccessNeededAlert() {
+        let previousApp = NSRunningApplication.frontmostOtherThanSnappier()
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = "Snappier needs Screen Recording access"
         alert.informativeText = "Turn on Snappier in System Settings → Privacy & Security → Screen & System Audio Recording. macOS will ask to quit and reopen Snappier."
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Not now")
-        if alert.runModal() == .alertFirstButtonReturn, let settingsURL {
-            NSWorkspace.shared.open(settingsURL)
+        if alert.runModal() == .alertFirstButtonReturn, let settingsURL, NSWorkspace.shared.open(settingsURL) {
+            // System Settings stays in front.
+            return
         }
+        previousApp?.reactivate()
     }
 }

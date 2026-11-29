@@ -39,6 +39,9 @@ actor ScreenCapturer {
     /// Bumped by `invalidateContent()`. A fetch that started before an
     /// invalidation is still used by its own capture but isn't cached.
     private var generation = 0
+    /// Content `captureDisplays` fetched for its own captures, set only while
+    /// it runs. They use it even when it couldn't be cached.
+    private var batchContent: CachedContent?
 
     /// Fetches content ahead of the first capture, but only when Snappier
     /// already has Screen Recording access (otherwise the fetch would fail).
@@ -75,21 +78,52 @@ actor ScreenCapturer {
     }
 
     /// Captures several displays at once, one ScreenCaptureKit capture each.
+    /// A display that fails for any reason but permission is left out of the
+    /// result. Throws if any display hit a permission error, and throws the
+    /// first requested display's error when every display failed.
     func captureDisplays(_ ids: [CGDirectDisplayID]) async throws -> [CGDirectDisplayID: CapturedImage] {
-        // Fetch at most once up front, so the concurrent captures share the cache.
+        // Fetch at most once up front, and share that content with the
+        // concurrent captures below even when it wasn't cached.
+        defer { batchContent = nil }
         if !ids.allSatisfy({ cache?.display($0) != nil }) {
-            _ = try await fetchContent(reason: cache == nil ? "invalidated" : "missing display")
+            batchContent = try await fetchContent(reason: cache == nil ? "invalidated" : "missing display")
         }
-        return try await withThrowingTaskGroup(of: (CGDirectDisplayID, CapturedImage).self) { group in
-            for id in Set(ids) {
-                group.addTask { (id, try await self.captureDisplay(id)) }
+        let uniqueIDs = ids.reduce(into: [CGDirectDisplayID]()) { result, id in
+            if !result.contains(id) { result.append(id) }
+        }
+        let results = await withTaskGroup(of: (CGDirectDisplayID, Result<CapturedImage, any Error>).self) { group in
+            for id in uniqueIDs {
+                group.addTask {
+                    do {
+                        return (id, .success(try await self.captureDisplay(id)))
+                    } catch {
+                        return (id, .failure(error))
+                    }
+                }
             }
-            var images: [CGDirectDisplayID: CapturedImage] = [:]
-            for try await (id, image) in group {
+            var results: [CGDirectDisplayID: Result<CapturedImage, any Error>] = [:]
+            for await (id, result) in group {
+                results[id] = result
+            }
+            return results
+        }
+
+        var images: [CGDirectDisplayID: CapturedImage] = [:]
+        var firstError: (any Error)?
+        for id in uniqueIDs {
+            switch results[id] {
+            case .success(let image):
                 images[id] = image
+            case .failure(let error):
+                if CaptureErrors.isPermissionError(error) { throw error }
+                Log.capture.error("Display \(id, privacy: .public) could not be captured; leaving it out: \(error.localizedDescription, privacy: .public)")
+                firstError = firstError ?? error
+            case nil:
+                break
             }
-            return images
         }
+        if images.isEmpty, let firstError { throw firstError }
+        return images
     }
 
     /// The IDs of every window ScreenCaptureKit can capture right now.
@@ -128,6 +162,9 @@ actor ScreenCapturer {
 
     /// Content that includes display `id`, and whether it was just fetched.
     private func content(containing id: CGDirectDisplayID) async throws -> (CachedContent, isFresh: Bool) {
+        if let batchContent, batchContent.display(id) != nil {
+            return (batchContent, true)
+        }
         if let cache {
             if cache.display(id) != nil { return (cache, false) }
             return (try await fetchContent(reason: "missing display"), true)
@@ -138,11 +175,17 @@ actor ScreenCapturer {
     private func fetchContent(reason: String) async throws -> CachedContent {
         let startedGeneration = generation
         let content = try await SCShareableContent.current
-        let fetched = CachedContent(
-            content: content,
-            ownApplication: content.applications.first { $0.bundleIdentifier == AppIdentity.bundleID }
-        )
-        if generation == startedGeneration {
+        let ownPID = getpid()
+        let ownApplication = content.applications.first { $0.processID == ownPID }
+            ?? content.applications.first { $0.bundleIdentifier == AppIdentity.bundleID }
+        let fetched = CachedContent(content: content, ownApplication: ownApplication)
+        if ownApplication == nil {
+            // Snappier is only listed while it has a window on screen (its
+            // status item doesn't count). Cached content without it couldn't
+            // exclude a menu or toast that appears later, so only the current
+            // capture uses it and the next one fetches again.
+            Log.capture.error("Snappier not found in shareable content; not caching")
+        } else if generation == startedGeneration {
             cache = fetched
         }
         Log.capture.info("Shareable content fetched (\(reason, privacy: .public))")

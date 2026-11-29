@@ -21,6 +21,7 @@ final class CaptureCoordinator {
     enum StageError: LocalizedError {
         case noDisplays
         case cropFailed
+        case frozenSizeMismatch
 
         var errorDescription: String? {
             switch self {
@@ -28,6 +29,8 @@ final class CaptureCoordinator {
                 "No display could be captured."
             case .cropFailed:
                 "The Selection could not be cut from the screenshot."
+            case .frozenSizeMismatch:
+                "The screenshot doesn't match the display's current size."
             }
         }
     }
@@ -135,6 +138,22 @@ final class CaptureCoordinator {
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
             return number.map { (CGDirectDisplayID($0.uint32Value), screen.frame) }
         }
+        var displays = try await captureScreens(screens)
+        // A cached display can carry stale dimensions after a resolution
+        // change; the crop would then cut the wrong pixels.
+        if !Self.sizeMismatches(in: displays).isEmpty {
+            Log.capture.info("Refetching display content and freezing again")
+            await capturer.invalidateContent()
+            displays = try await captureScreens(screens)
+            guard Self.sizeMismatches(in: displays).isEmpty else { throw StageError.frozenSizeMismatch }
+        }
+        let frozenMilliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
+        Log.capture.info("Overlay frozen in \(frozenMilliseconds, privacy: .public) ms")
+        return displays
+    }
+
+    /// Captures `screens`, leaving out any display that has no image.
+    private func captureScreens(_ screens: [(id: CGDirectDisplayID, frame: CGRect)]) async throws -> [FrozenDisplay] {
         let images = try await capturer.captureDisplays(screens.map(\.id))
         let displays = screens.compactMap { screen in
             images[screen.id].map { FrozenDisplay(displayID: screen.id, frame: screen.frame, captured: $0) }
@@ -143,9 +162,21 @@ final class CaptureCoordinator {
             Log.capture.error("\(screens.count - displays.count, privacy: .public) display(s) had no image; leaving them out of the Overlay")
         }
         guard !displays.isEmpty else { throw StageError.noDisplays }
-        let frozenMilliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
-        Log.capture.info("Overlay frozen in \(frozenMilliseconds, privacy: .public) ms")
         return displays
+    }
+
+    /// The displays whose image isn't `frame.size × scale` pixels, ±1 px for
+    /// rounding. Logs each one.
+    private static func sizeMismatches(in displays: [FrozenDisplay]) -> [FrozenDisplay] {
+        displays.filter { display in
+            let expectedWidth = Int((display.frame.width * display.captured.scale).rounded())
+            let expectedHeight = Int((display.frame.height * display.captured.scale).rounded())
+            let width = display.captured.image.width
+            let height = display.captured.image.height
+            guard abs(width - expectedWidth) > 1 || abs(height - expectedHeight) > 1 else { return false }
+            Log.capture.error("Frozen image of display \(display.displayID, privacy: .public) is \(width, privacy: .public)x\(height, privacy: .public) px, expected \(expectedWidth, privacy: .public)x\(expectedHeight, privacy: .public) px")
+            return true
+        }
     }
 
     /// The single entry for every capture mode. `stage` returns the captured
@@ -205,11 +236,13 @@ final class CaptureCoordinator {
     }
 
     private func showFailureAlert(title: String, error: Error) {
+        let previousApp = NSRunningApplication.frontmostOtherThanSnappier()
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = error.localizedDescription
         alert.runModal()
+        previousApp?.reactivate()
     }
 }
 

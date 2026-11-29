@@ -57,8 +57,7 @@ final class OverlayController: OverlayViewDelegate {
             return
         }
 
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        previousApp = frontmost == NSRunningApplication.current ? nil : frontmost
+        previousApp = NSRunningApplication.frontmostOtherThanSnappier()
 
         windows = displays.map { OverlayWindow(frozen: $0, mode: mode, delegate: self) }
         for window in windows {
@@ -131,7 +130,8 @@ final class OverlayController: OverlayViewDelegate {
 
         tearDown()
         if reactivatingPreviousApp {
-            reactivatePreviousApp()
+            // Hand activation back so `⌘V` pastes into the app the user was in.
+            previousApp?.reactivate()
         }
         continuation.resume(returning: outcome)
     }
@@ -148,15 +148,6 @@ final class OverlayController: OverlayViewDelegate {
             window.close()
         }
         windows = []
-    }
-
-    /// Hands activation back so `⌘V` pastes into the app the user was in.
-    private func reactivatePreviousApp() {
-        guard let previousApp else { return }
-        NSApp.yieldActivation(to: previousApp)
-        if !previousApp.activate(from: .current, options: []) {
-            Log.capture.info("Could not reactivate \(previousApp.bundleIdentifier ?? "the previous app", privacy: .public)")
-        }
     }
 
     // MARK: - OverlayViewDelegate
