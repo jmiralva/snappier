@@ -15,6 +15,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         var captureWindow: @MainActor () -> Void
         var captureFullScreen: @MainActor () -> Void
         var captureText: @MainActor () -> Void
+        var recordArea: @MainActor () -> Void
         var edit: @MainActor (URL) -> Void
         var pasteImage: @MainActor () -> Void
     }
@@ -181,6 +182,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
             captureButton("Area", symbol: "rectangle.dashed", action: #selector(captureArea)),
             captureButton("Window", symbol: "macwindow", action: #selector(captureWindow)),
             captureButton("Full screen", symbol: "display", action: #selector(captureFullScreen)),
+            captureButton("Record", symbol: "record.circle", action: #selector(recordArea)),
             captureButton("Text", symbol: "text.viewfinder", action: #selector(captureText)),
         ])
         buttons.orientation = .horizontal
@@ -332,6 +334,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     @objc private func captureWindow() { closeThen(actions.captureWindow) }
     @objc private func captureFullScreen() { closeThen(actions.captureFullScreen) }
     @objc private func captureText() { closeThen(actions.captureText) }
+    @objc private func recordArea() { closeThen(actions.recordArea) }
 
     /// Closes first so History isn't in the Capture or under the Editor.
     private func closeThen(_ action: @escaping @MainActor () -> Void) {
@@ -366,7 +369,12 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     }
 
     func historyGrid(_ grid: HistoryGridView, edit url: URL) {
-        guard CaptureKind(fileExtension: url.pathExtension) == .screenshot else { return NSSound.beep() }
+        guard CaptureKind(fileExtension: url.pathExtension) == .screenshot else {
+            // Recordings have no Editor: open them in the default player.
+            close()
+            NSWorkspace.shared.open(url)
+            return
+        }
         closeThen { [actions] in actions.edit(url) }
     }
 

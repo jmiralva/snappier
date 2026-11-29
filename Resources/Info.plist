@@ -22,5 +22,7 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Snappier records your microphone only when you turn the mic on for a recording.</string>
 </dict>
 </plist>

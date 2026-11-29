@@ -51,6 +51,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
+    /// The red stop indicator while a Recording runs.
+    func setRecording(_ recording: Bool) {
+        statusItem.button?.image = recording ? MenuBarIcon.makeRecording() : MenuBarIcon.make()
+        statusItem.button?.toolTip = recording ? "Stop recording" : "Snappier"
+    }
+
     /// Attaching the menu only for this click keeps left clicks for History.
     func showMenu() {
         statusItem.menu = menu

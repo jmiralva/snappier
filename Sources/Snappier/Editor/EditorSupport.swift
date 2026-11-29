@@ -81,6 +81,7 @@ extension KeyCombo {
 enum KeymapStore {
     static var editor = Keymap<EditorAction>.editorDefaults
     static var history = Keymap<HistoryAction>.historyDefaults
+    static var overlay = Keymap<OverlayAction>.overlayDefaults
 
     /// "Rectangle (R)", or just the title when the action has no key.
     static func tooltip(_ title: String, for action: EditorAction) -> String {

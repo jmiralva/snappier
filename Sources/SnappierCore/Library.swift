@@ -43,13 +43,26 @@ public struct Library: Sendable {
     /// The PNG is written under a hidden temporary name first and then renamed
     /// into place without overwriting, so History never sees a half-written file.
     public func saveScreenshot(_ pngData: Data, capturedAt date: Date) throws -> URL {
-        try ensureFolderExists()
-        let temp = folder.appendingPathComponent(".snappier-saving-\(UUID().uuidString).png")
+        let temp = try temporaryURL(for: .screenshot)
         try pngData.write(to: temp, options: .withoutOverwriting)
+        return try moveIntoPlace(temp, capturedAt: date, kind: .screenshot)
+    }
+
+    /// A hidden, unique file in the Library folder to write a Capture into
+    /// before `moveIntoPlace`. History ignores it.
+    public func temporaryURL(for kind: CaptureKind) throws -> URL {
+        try ensureFolderExists()
+        return folder.appendingPathComponent(".snappier-saving-\(UUID().uuidString).\(kind.fileExtension)")
+    }
+
+    /// Renames a finished file (from `temporaryURL`) to its Capture name,
+    /// never overwriting: on a clash it takes the next " (n)" name. The
+    /// temporary file is gone afterwards either way.
+    public func moveIntoPlace(_ temp: URL, capturedAt date: Date, kind: CaptureKind) throws -> URL {
         defer { try? FileManager.default.removeItem(at: temp) }
         var attempt = 1
         while true {
-            let url = try nextURL(for: date, kind: .screenshot)
+            let url = try nextURL(for: date, kind: kind)
             if renamex_np(temp.path, url.path, UInt32(RENAME_EXCL)) == 0 {
                 return url
             }

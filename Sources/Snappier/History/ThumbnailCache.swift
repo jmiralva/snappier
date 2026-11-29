@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ImageIO
 
 /// Small thumbnails for History, made off the main thread from the file on
@@ -12,9 +13,12 @@ final class ThumbnailCache {
     private final class Entry {
         let image: CGImage
         let modified: Date
-        init(image: CGImage, modified: Date) {
+        /// Recordings only: length in seconds.
+        let duration: Double?
+        init(image: CGImage, modified: Date, duration: Double?) {
             self.image = image
             self.modified = modified
+            self.duration = duration
         }
     }
 
@@ -37,10 +41,11 @@ final class ThumbnailCache {
         guard !loading.contains(url) else { return stale }
         loading.insert(url)
         Task {
-            let image = await Self.makeThumbnail(url: url)
+            let isRecording = url.pathExtension.lowercased() == "mp4"
+            let made = isRecording ? await Self.makeVideoThumbnail(url: url) : await Self.makeThumbnail(url: url).map { ($0, nil) }
             loading.remove(url)
-            if let image {
-                cache.setObject(Entry(image: image, modified: modified), forKey: url as NSURL)
+            if let made {
+                cache.setObject(Entry(image: made.0, modified: modified, duration: made.1), forKey: url as NSURL)
             }
             onLoad()
         }
@@ -49,6 +54,23 @@ final class ThumbnailCache {
 
     func image(for url: URL) -> CGImage? {
         cache.object(forKey: url as NSURL)?.image
+    }
+
+    /// A Recording's length, once its thumbnail is made.
+    func duration(for url: URL) -> Double? {
+        cache.object(forKey: url as NSURL)?.duration
+    }
+
+    /// The first frame and the length of an MP4.
+    @concurrent
+    private nonisolated static func makeVideoThumbnail(url: URL) async -> (CGImage, Double?)? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
+        let duration = try? await asset.load(.duration).seconds
+        guard let frame = try? await generator.image(at: CMTime(value: 1, timescale: 10)).image else { return nil }
+        return (frame, duration.flatMap { $0.isFinite ? $0 : nil })
     }
 
     private nonisolated static func modificationDate(of url: URL) -> Date {

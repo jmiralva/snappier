@@ -85,6 +85,18 @@ extension Library {
         }
     }
 
+    /// Temporary files left by a save that never finished (a crash mid-Recording).
+    public func staleTemporaryFiles(olderThan age: TimeInterval = 24 * 3600, now: Date = Date()) -> [URL] {
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey]
+        )) ?? []
+        return urls.filter { url in
+            guard url.lastPathComponent.hasPrefix(".snappier-saving-") else { return false }
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return now.timeIntervalSince(modified) > age
+        }
+    }
+
     /// Companion files whose Rendered image is gone (deleted or moved in Finder).
     public func orphanedCompanionFiles() -> [URL] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []

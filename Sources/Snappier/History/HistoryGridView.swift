@@ -362,6 +362,10 @@ final class HistoryGridView: NSView, NSDraggingSource {
             drawSymbol("film", in: thumbRect.insetBy(dx: thumbRect.width * 0.35, dy: thumbRect.height * 0.3), color: .tertiaryLabelColor)
         }
 
+        if cell.item.kind == .recording {
+            drawRecordingBadge(duration: thumbnails.duration(for: url), in: thumbRect)
+        }
+
         if let flash = flashes[url] {
             NSColor.black.withAlphaComponent(0.55).setFill()
             rounded.fill()
@@ -402,6 +406,25 @@ final class HistoryGridView: NSView, NSDraggingSource {
         ]
         let size = caption.size(withAttributes: attributes)
         caption.draw(at: NSPoint(x: cell.rect.midX - size.width / 2, y: thumbRect.maxY + 2), withAttributes: attributes)
+    }
+
+    /// A small "▶︎ 0:12" in the bottom-right corner.
+    private func drawRecordingBadge(duration: Double?, in thumbRect: CGRect) {
+        let text = (duration.map { RecordingRules.durationText($0) } ?? "") as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+        let textSize = text.size(withAttributes: attributes)
+        let iconWidth: CGFloat = 8
+        let width = iconWidth + (text.length > 0 ? 4 + textSize.width : 0) + 10
+        let badge = CGRect(x: thumbRect.maxX - width - 5, y: thumbRect.maxY - 18 - 5, width: width, height: 18)
+        NSColor.black.withAlphaComponent(0.65).setFill()
+        NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
+        drawSymbol("play.fill", in: CGRect(x: badge.minX + 5, y: badge.midY - 4, width: iconWidth, height: 8), color: .white)
+        if text.length > 0 {
+            text.draw(at: NSPoint(x: badge.minX + 5 + iconWidth + 4, y: badge.midY - textSize.height / 2), withAttributes: attributes)
+        }
     }
 
     private func drawEmptyState() {

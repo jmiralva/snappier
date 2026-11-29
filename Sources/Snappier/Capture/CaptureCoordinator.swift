@@ -43,6 +43,24 @@ final class CaptureCoordinator {
     /// True from the moment a capture starts until its last alert or toast is shown.
     private(set) var isCapturing = false
 
+    private enum RecordingState {
+        case idle
+        case countingDown(RecordingIndicator)
+        case recording(RecordingSession, RecordingIndicator, startedAt: Date, cap: Task<Void, Never>)
+        case stopping
+    }
+
+    private var recordingState = RecordingState.idle
+
+    /// A Recording is counting down, running, or being saved.
+    var isRecordingActive: Bool {
+        if case .idle = recordingState { false } else { true }
+    }
+
+    /// Called with true when a Recording starts and false once it has stopped,
+    /// so the menu bar icon and the stop shortcut can follow.
+    var onRecordingChange: (@MainActor (Bool) -> Void)?
+
     init(library: Library, capturer: ScreenCapturer, statusItem: NSStatusItem) {
         self.library = library
         self.capturer = capturer
@@ -66,15 +84,81 @@ final class CaptureCoordinator {
 
     /// Freezes every display under the Overlay and captures the Selection,
     /// or the whole display on `Space`.
-    func captureArea() async {
-        await run { try await selectArea(logName: "Area") }
+    /// `kind` is the mode the Overlay opens in; `S` and `V` switch it there.
+    /// A Recording starts after the Overlay closes.
+    func captureArea(startingAs kind: CaptureKind = .screenshot) async {
+        guard !isRecordingActive || kind == .screenshot else { return await stopRecording() }
+        var target: RecordTarget?
+        await run {
+            switch try await selectArea(logName: "Area", startingAs: kind) {
+            case .image(let captured): return captured
+            case .record(let recordTarget): target = recordTarget; return nil
+            case nil: return nil
+            }
+        }
+        if let target { await record(target) }
     }
 
-    /// The Overlay in Area mode: the Selection, the whole display on `Space`,
-    /// or nil when cancelled.
-    private func selectArea(logName: String) async throws -> CapturedImage? {
+    /// The Record area shortcut: starts a Recording, or stops the one running.
+    func toggleRecording() async {
+        if isRecordingActive {
+            await stopRecording()
+        } else {
+            await captureArea(startingAs: .recording)
+        }
+    }
+
+    /// `⌘⇧6`: Area in whichever mode was used last.
+    func captureAreaInLastMode() async {
+        await captureArea(startingAs: Self.lastKind)
+    }
+
+    enum AreaResult {
+        case image(CapturedImage)
+        case record(RecordTarget)
+    }
+
+    struct RecordTarget {
+        let displayID: CGDirectDisplayID
+        /// The display's frame in AppKit global points.
+        let displayFrame: CGRect
+        let scale: CGFloat
+        /// Display-local points, bottom-left origin; nil for the whole display.
+        let localRect: CGRect?
+        let microphone: Bool
+    }
+
+    private static let lastKindKey = "overlay.lastKind"
+    private static let micKey = "overlay.micOn"
+
+    private static var lastKind: CaptureKind {
+        UserDefaults.standard.string(forKey: lastKindKey) == "recording" ? .recording : .screenshot
+    }
+
+    /// The Overlay in Area mode: the Selection, or the whole display on
+    /// `Space`, as a Screenshot or a Recording target; nil when cancelled.
+    /// `startingAs` nil offers Screenshots only (Text capture).
+    private func selectArea(logName: String, startingAs kind: CaptureKind? = nil) async throws -> AreaResult? {
         let displays = try await freezeDisplays()
-        let outcome = await OverlayController(displays: displays, mode: .area).run()
+        let defaults = UserDefaults.standard
+        let controller = OverlayController(displays: displays, mode: .area, captureKind: kind, micOn: defaults.bool(forKey: Self.micKey))
+        let outcome = await controller.run()
+        if kind != nil, outcome != .cancelled {
+            defaults.set(controller.captureKind == .recording ? "recording" : "screenshot", forKey: Self.lastKindKey)
+            defaults.set(controller.micOn, forKey: Self.micKey)
+        }
+        if controller.captureKind == .recording {
+            let target: (CGDirectDisplayID, CGRect?)
+            switch outcome {
+            case .selection(let displayID, let localRect): target = (displayID, localRect)
+            case .wholeDisplay(let displayID): target = (displayID, nil)
+            case .window, .cancelled:
+                Log.capture.info("Recording cancelled in the Overlay")
+                return nil
+            }
+            guard let frozen = displays.first(where: { $0.displayID == target.0 }) else { return nil }
+            return .record(RecordTarget(displayID: frozen.displayID, displayFrame: frozen.frame, scale: frozen.captured.scale, localRect: target.1, microphone: controller.micOn))
+        }
         switch outcome {
         case .selection(let displayID, let localRect):
             guard let frozen = displays.first(where: { $0.displayID == displayID }) else { return nil }
@@ -85,10 +169,10 @@ final class CaptureCoordinator {
             )
             Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
             guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw StageError.cropFailed }
-            return cropped
+            return .image(cropped)
         case .wholeDisplay(let displayID):
             Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
-            return displays.first { $0.displayID == displayID }?.captured
+            return displays.first { $0.displayID == displayID }.map { .image($0.captured) }
         case .window, .cancelled:
             Log.capture.info("\(logName, privacy: .public) capture cancelled")
             return nil
@@ -187,7 +271,10 @@ final class CaptureCoordinator {
     /// Text capture: select an area in the Overlay, and its text goes to the
     /// clipboard. Nothing is saved and no Editor opens.
     func captureText() async {
-        await run(stage: { try await selectArea(logName: "Text") }, then: { [weak self] captured in
+        await run(stage: {
+            if case .image(let captured) = try await selectArea(logName: "Text") { return captured }
+            return nil
+        }, then: { [weak self] captured in
             await self?.copyText(from: captured)
         })
     }
@@ -393,7 +480,7 @@ final class CaptureCoordinator {
         return (url, pngData)
     }
 
-    private func showFailureAlert(title: String, error: Error) {
+    fileprivate func showFailureAlert(title: String, error: Error) {
         let previousApp = NSRunningApplication.frontmostOtherThanSnappier()
         NSApp.activate()
         let alert = NSAlert()
@@ -451,3 +538,107 @@ private final class ActivationWait {
         continuation.resume()
     }
 }
+
+// MARK: - Recordings
+
+extension CaptureCoordinator {
+    /// Border, countdown, then recording until a stop path or the 5-minute cap.
+    fileprivate func record(_ target: RecordTarget) async {
+        guard case .idle = recordingState else { return }
+        let area = target.localRect.map { $0.offsetBy(dx: target.displayFrame.minX, dy: target.displayFrame.minY) } ?? target.displayFrame
+        let indicator = RecordingIndicator(area: area)
+        recordingState = .countingDown(indicator)
+        onRecordingChange?(true)
+        indicator.showBorder()
+        guard await indicator.countdown(seconds: RecordingRules.countdownSeconds) else {
+            Log.capture.info("Recording cancelled during the countdown")
+            indicator.hide()
+            recordingState = .idle
+            onRecordingChange?(false)
+            return
+        }
+
+        let startedAt = Date()
+        let session: RecordingSession
+        do {
+            session = RecordingSession(outputURL: try library.temporaryURL(for: .recording))
+            session.onUnexpectedStop = { [weak self] _ in
+                Task { await self?.stopRecording() }
+            }
+            let sourceRect = target.localRect.map {
+                RecordingRules.sourceRect(forLocal: $0, displayHeight: target.displayFrame.height, scale: target.scale)
+            }
+            try await session.start(displayID: target.displayID, sourceRect: sourceRect, microphone: target.microphone)
+        } catch {
+            Log.capture.error("Recording could not start: \(error.localizedDescription, privacy: .public)")
+            indicator.hide()
+            recordingState = .idle
+            onRecordingChange?(false)
+            if CaptureErrors.isPermissionError(error) {
+                PermissionGate.showAccessNeededAlert()
+            } else {
+                showFailureAlert(title: "Couldn't start the recording", error: error)
+            }
+            return
+        }
+        // Checks can shorten the cap; only honored with the debug bridge on.
+        let debugCap = UserDefaults.standard.bool(forKey: DebugBridge.defaultsKey)
+            ? UserDefaults.standard.double(forKey: "debugRecordingCapSeconds") : 0
+        let capDuration: Duration = debugCap > 0 ? .seconds(debugCap) : RecordingRules.maximumDuration
+        let cap = Task { [weak self] in
+            try? await Task.sleep(for: capDuration)
+            guard !Task.isCancelled else { return }
+            Log.capture.info("Recording reached its time cap")
+            await self?.stopRecording()
+        }
+        recordingState = .recording(session, indicator, startedAt: startedAt, cap: cap)
+        Log.capture.info("Recording started")
+    }
+
+    /// Any stop path: `⌘.`, the Record area shortcut, the menu bar icon, the
+    /// cap, or the stream stopping by itself. During the countdown it cancels.
+    func stopRecording() async {
+        switch recordingState {
+        case .idle, .stopping:
+            return
+        case .countingDown(let indicator):
+            indicator.cancelCountdown()
+            return
+        case .recording(let session, let indicator, let startedAt, let cap):
+            recordingState = .stopping
+            cap.cancel()
+            var stopError: Error?
+            do {
+                try await session.stop()
+            } catch {
+                stopError = error
+            }
+            indicator.hide()
+            recordingState = .idle
+            onRecordingChange?(false)
+            await saveRecording(session.outputURL, startedAt: startedAt, stopError: stopError)
+        }
+    }
+
+    /// Moves the finished MP4 into the Library and copies the file, so it
+    /// pastes into Slack and the like.
+    private func saveRecording(_ temp: URL, startedAt: Date, stopError: Error?) async {
+        let size = (try? temp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 else {
+            try? FileManager.default.removeItem(at: temp)
+            Log.capture.error("Recording produced no file: \(stopError?.localizedDescription ?? "unknown", privacy: .public)")
+            showFailureAlert(title: "Couldn't save the recording", error: stopError ?? SaveError.encodingFailed)
+            return
+        }
+        do {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: temp.path)
+            let url = try library.moveIntoPlace(temp, capturedAt: startedAt, kind: .recording)
+            Log.capture.info("Saved recording (\(size, privacy: .public) bytes) to \(url.path, privacy: .public)")
+            Toast.show(Clipboard.copyFile(url) ? "Recording saved" : "Saved, not copied", below: statusItem)
+        } catch {
+            Log.capture.error("Moving the recording into the Library failed: \(error.localizedDescription, privacy: .public)")
+            showFailureAlert(title: "Couldn't save the recording", error: error)
+        }
+    }
+}
+
