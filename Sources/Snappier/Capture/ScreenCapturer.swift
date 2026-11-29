@@ -184,7 +184,7 @@ actor ScreenCapturer {
             // status item doesn't count). Cached content without it couldn't
             // exclude a menu or toast that appears later, so only the current
             // capture uses it and the next one fetches again.
-            Log.capture.error("Snappier not found in shareable content; not caching")
+            Log.capture.debug("Snappier has no shareable windows; content not cached")
         } else if generation == startedGeneration {
             cache = fetched
         }
