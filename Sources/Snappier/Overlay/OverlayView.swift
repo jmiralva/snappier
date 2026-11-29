@@ -11,6 +11,11 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewDidRequestWholeDisplay(_ view: OverlayView)
     /// `Esc` or a right-click.
     func overlayViewDidCancel(_ view: OverlayView)
+    /// A drag began in this view. Only this view shows the magnifier until
+    /// the drag ends.
+    func overlayViewDidBeginDrag(_ view: OverlayView)
+    /// The drag that began in this view ended without closing the Overlay.
+    func overlayViewDidEndDrag(_ view: OverlayView)
 }
 
 /// Shows one display's frozen image, dimmed except for the Selection, and
@@ -20,6 +25,10 @@ protocol OverlayViewDelegate: AnyObject {
 final class OverlayView: NSView {
     private static let dimColor = NSColor.black.withAlphaComponent(0.4).cgColor
     private static let selectionBorderWidth: CGFloat = 1
+    /// From the cursor to the magnifier's nearest corner, on each axis.
+    private static let magnifierOffset: CGFloat = 16
+    /// From the magnifier's bottom to the readout's top.
+    private static let readoutGap: CGFloat = 6
 
     private enum KeyCode {
         static let escape: UInt16 = 53
@@ -33,15 +42,32 @@ final class OverlayView: NSView {
     private let imageLayer = CALayer()
     private let dimLayer = CAShapeLayer()
     private let borderLayer = CAShapeLayer()
+    private let magnifierLayer: MagnifierLayer
+    private let readoutLayer: SizeReadoutLayer
 
     /// Where the current drag began, clamped to the view. `nil` outside a drag.
     private var dragStart: CGPoint?
     /// The Selection being dragged. `nil` when there is none.
     private var selection: CGRect?
 
+    /// Set while a drag that began on another display is in progress, so
+    /// this view shows no magnifier then.
+    var isMagnifierSuppressed = false {
+        didSet {
+            guard isMagnifierSuppressed != oldValue else { return }
+            if isMagnifierSuppressed {
+                hideMagnifier()
+            } else {
+                updateMagnifierFromMouseLocation()
+            }
+        }
+    }
+
     init(frozen: FrozenDisplay, mode: OverlayMode) {
         self.frozen = frozen
         self.mode = mode
+        magnifierLayer = MagnifierLayer(scale: frozen.captured.scale)
+        readoutLayer = SizeReadoutLayer(scale: frozen.captured.scale)
         super.init(frame: CGRect(origin: .zero, size: frozen.frame.size))
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -60,7 +86,12 @@ final class OverlayView: NSView {
         borderLayer.lineWidth = Self.selectionBorderWidth
         borderLayer.contentsScale = scale
 
-        for sublayer in [imageLayer, dimLayer, borderLayer] {
+        // The magnifier group starts hidden; it shows once the cursor is known
+        // to be over this display.
+        magnifierLayer.isHidden = true
+        readoutLayer.isHidden = true
+
+        for sublayer in [imageLayer, dimLayer, borderLayer, magnifierLayer, readoutLayer] {
             layer?.addSublayer(sublayer)
         }
         layoutLayers()
@@ -125,6 +156,90 @@ final class OverlayView: NSView {
         dimLayer.path = dimPath
     }
 
+    // MARK: - Magnifier and size readout
+
+    /// Shows the magnifier if the cursor is over this display, otherwise hides
+    /// it. For when the cursor's position is known but no event carries it:
+    /// the Overlay appearing, or a drag ending.
+    func updateMagnifierFromMouseLocation() {
+        guard isAreaMode, dragStart == nil, let window else { return }
+        let local = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        if isCursorOverDisplay(local) {
+            showMagnifier(at: local)
+        } else {
+            hideMagnifier()
+        }
+    }
+
+    /// Whether a cursor at `local` is on this display. Like the pixel rows,
+    /// x is half-open at the right edge and y at the bottom edge: the cursor's
+    /// y reaches the display's height on the top row but never 0, so a point
+    /// on the edge between two displays belongs to exactly one of them.
+    private func isCursorOverDisplay(_ local: CGPoint) -> Bool {
+        local.x >= bounds.minX && local.x < bounds.maxX && local.y > bounds.minY && local.y <= bounds.maxY
+    }
+
+    /// Positions and shows the magnifier for a cursor at `cursorLocal`, plus
+    /// the readout while a Selection exists.
+    private func showMagnifier(at cursorLocal: CGPoint) {
+        guard isAreaMode, !isMagnifierSuppressed else { return }
+        let cursor = SelectionGeometry.clamp(cursorLocal, to: bounds)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        magnifierLayer.update(cursorLocal: cursor, frozen: frozen)
+        if let selection {
+            let pixels = SelectionGeometry.pixelRect(
+                forLocal: selection,
+                displayHeight: frozen.frame.height,
+                scale: frozen.captured.scale
+            )
+            readoutLayer.update(text: SelectionGeometry.sizeText(pixels))
+        }
+        let showsReadout = selection != nil
+
+        // The magnifier and readout move as one group: the magnifier on top,
+        // the readout below it, both left-aligned.
+        let magnifierSize = magnifierLayer.bounds.size
+        let readoutSize = readoutLayer.bounds.size
+        let groupWidth = showsReadout ? max(magnifierSize.width, readoutSize.width) : magnifierSize.width
+        let groupHeight = magnifierSize.height + (showsReadout ? Self.readoutGap + readoutSize.height : 0)
+
+        // Right of and below the cursor, flipped to the left and/or above
+        // wherever the whole group would leave the display.
+        var left = cursor.x + Self.magnifierOffset
+        if left + groupWidth > bounds.maxX {
+            left = cursor.x - Self.magnifierOffset - groupWidth
+        }
+        var top = cursor.y - Self.magnifierOffset
+        if top - groupHeight < bounds.minY {
+            top = cursor.y + Self.magnifierOffset + groupHeight
+        }
+        left = alignedToPixel(left)
+        top = alignedToPixel(top)
+
+        magnifierLayer.position = CGPoint(x: left, y: top - magnifierSize.height)
+        readoutLayer.position = CGPoint(x: left, y: top - magnifierSize.height - Self.readoutGap - readoutSize.height)
+        magnifierLayer.isHidden = false
+        readoutLayer.isHidden = !showsReadout
+
+        CATransaction.commit()
+    }
+
+    private func hideMagnifier() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        magnifierLayer.isHidden = true
+        readoutLayer.isHidden = true
+        CATransaction.commit()
+    }
+
+    /// Rounds to this display's pixel grid, so the magnified squares stay sharp.
+    private func alignedToPixel(_ value: CGFloat) -> CGFloat {
+        let scale = frozen.captured.scale
+        return (value * scale).rounded() / scale
+    }
+
     // MARK: - Cursor
 
     override func cursorUpdate(with event: NSEvent) {
@@ -133,6 +248,26 @@ final class OverlayView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         cursor.set()
+        // A drag sends `mouseDragged` instead, but guard anyway: during a
+        // drag only its own handler places the magnifier.
+        guard isAreaMode, dragStart == nil else { return }
+        let local = localPoint(of: event)
+        if isCursorOverDisplay(local) {
+            showMagnifier(at: local)
+        } else {
+            hideMagnifier()
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isAreaMode, dragStart == nil else { return }
+        showMagnifier(at: localPoint(of: event))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        // During this view's own drag the magnifier stays, at the clamped cursor.
+        guard isAreaMode, dragStart == nil else { return }
+        hideMagnifier()
     }
 
     // MARK: - Mouse
@@ -144,6 +279,8 @@ final class OverlayView: NSView {
         dragStart = SelectionGeometry.clamp(localPoint(of: event), to: bounds)
         selection = nil
         updatePaths()
+        delegate?.overlayViewDidBeginDrag(self)
+        showMagnifier(at: localPoint(of: event))
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -152,6 +289,8 @@ final class OverlayView: NSView {
         // over another display; `rect` clamps the Selection to this one.
         selection = SelectionGeometry.rect(from: dragStart, to: localPoint(of: event), within: bounds)
         updatePaths()
+        // Tracking areas send no `mouseMoved` during a drag.
+        showMagnifier(at: localPoint(of: event))
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -163,6 +302,10 @@ final class OverlayView: NSView {
         } else {
             selection = nil
             updatePaths()
+            // The Overlay stays open. The drag may have ended on another
+            // display, so each view re-checks where the cursor is.
+            delegate?.overlayViewDidEndDrag(self)
+            updateMagnifierFromMouseLocation()
         }
     }
 

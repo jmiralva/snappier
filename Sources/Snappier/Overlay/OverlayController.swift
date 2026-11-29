@@ -64,6 +64,10 @@ final class OverlayController: OverlayViewDelegate {
         let keyWindow = windows[keyIndex]
         keyWindow.makeKeyAndOrderFront(nil)
         keyWindow.overlayView.cursor.set()
+        // Show the magnifier under the cursor without waiting for it to move.
+        for window in windows {
+            window.overlayView.updateMagnifierFromMouseLocation()
+        }
 
         observe(NSApplication.didResignActiveNotification) { controller in
             // The user switched away (⌘⇥, a notification click): leave
@@ -151,5 +155,20 @@ final class OverlayController: OverlayViewDelegate {
 
     func overlayViewDidCancel(_ view: OverlayView) {
         finish(.cancelled)
+    }
+
+    /// Tracking areas are `.activeAlways`, so the other displays' views would
+    /// still react to the cursor entering them mid-drag. Only the view where
+    /// the drag began shows the magnifier until it ends.
+    func overlayViewDidBeginDrag(_ view: OverlayView) {
+        for window in windows where window.overlayView !== view {
+            window.overlayView.isMagnifierSuppressed = true
+        }
+    }
+
+    func overlayViewDidEndDrag(_ view: OverlayView) {
+        for window in windows {
+            window.overlayView.isMagnifierSuppressed = false
+        }
     }
 }
