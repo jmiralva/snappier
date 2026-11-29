@@ -1,12 +1,15 @@
 import AppKit
 import SnappierCore
 
-/// The floating toolbar over the image: tools, the six colors, and the three widths.
+/// The floating toolbar over the image: tools, the six colors, the three
+/// widths, then Undo, Redo, Copy, and Close.
 final class EditorToolbar: NSVisualEffectView {
     private weak var canvas: EditorCanvasView?
     private var toolButtons: [(EditorTool, NSButton)] = []
     private var colorButtons: [(AnnotationColor, NSButton)] = []
     private var widthButtons: [(StrokeWidth, NSButton)] = []
+    private var undoButton: NSButton!
+    private var redoButton: NSButton!
 
     init(canvas: EditorCanvasView) {
         self.canvas = canvas
@@ -62,6 +65,15 @@ final class EditorToolbar: NSVisualEffectView {
             widthButtons.append((width, button))
             stack.addArrangedSubview(button)
         }
+        stack.addArrangedSubview(separator())
+
+        undoButton = actionButton("arrow.uturn.backward", KeymapStore.tooltip("Undo", for: .undo), #selector(undo))
+        redoButton = actionButton("arrow.uturn.forward", KeymapStore.tooltip("Redo", for: .redo), #selector(redo))
+        stack.addArrangedSubview(undoButton)
+        stack.addArrangedSubview(redoButton)
+        stack.addArrangedSubview(separator())
+        stack.addArrangedSubview(actionButton("doc.on.doc", KeymapStore.tooltip("Copy and close", for: .copyAndClose), #selector(copyAndClose)))
+        stack.addArrangedSubview(actionButton("xmark", "Close without copying (Esc)", #selector(closeEditor)))
         refresh()
     }
 
@@ -81,6 +93,16 @@ final class EditorToolbar: NSVisualEffectView {
         button.widthAnchor.constraint(equalToConstant: 28).isActive = true
         button.heightAnchor.constraint(equalToConstant: 28).isActive = true
         button.contentTintColor = .white
+        return button
+    }
+
+    private func actionButton(_ symbol: String, _ tooltip: String, _ action: Selector) -> NSButton {
+        let title = tooltip.components(separatedBy: " (").first ?? tooltip
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        let button = makeButton(image: image, action: action)
+        button.toolTip = tooltip
+        button.setAccessibilityLabel(title)
         return button
     }
 
@@ -105,6 +127,28 @@ final class EditorToolbar: NSVisualEffectView {
         for (width, button) in widthButtons {
             button.layer?.backgroundColor = width == canvas.width ? NSColor.white.withAlphaComponent(0.22).cgColor : nil
         }
+        undoButton.isEnabled = canvas.canUndo
+        redoButton.isEnabled = canvas.canRedo
+        undoButton.alphaValue = canvas.canUndo ? 1 : 0.35
+        redoButton.alphaValue = canvas.canRedo ? 1 : 0.35
+    }
+
+    @objc private func undo() {
+        canvas?.perform(.undo)
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc private func redo() {
+        canvas?.perform(.redo)
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc private func copyAndClose() {
+        canvas?.perform(.copyAndClose)
+    }
+
+    @objc private func closeEditor() {
+        canvas?.requestClose()
     }
 
     @objc private func pickTool(_ sender: NSButton) {

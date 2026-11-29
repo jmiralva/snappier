@@ -507,16 +507,24 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         }
     }
 
+    /// The toolbar's Close button: like `Esc` with nothing to stop or deselect.
+    func requestClose() {
+        endTextEditing()
+        delegate?.canvasRequestsClose(self)
+    }
+
     func undo() {
         endTextEditing()
         document.undo()
         dropStaleSelection()
+        delegate?.canvasStateDidChange(self)
     }
 
     func redo() {
         endTextEditing()
         document.redo()
         dropStaleSelection()
+        delegate?.canvasStateDidChange(self)
     }
 
     private func dropStaleSelection() {

@@ -23,7 +23,7 @@ final class EditorWindow: NSPanel {
 /// Opens one Screenshot in the Editor and reports how it was finished.
 @MainActor
 final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
-    private static let minimumSize = NSSize(width: 640, height: 160)
+    private static let minimumSize = NSSize(width: 760, height: 160)
     private static let toolbarMargin: CGFloat = 12
 
     private let captured: CapturedImage
@@ -33,11 +33,16 @@ final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
     private var toolbarAtTop = false
     private var continuation: CheckedContinuation<EditorOutcome, Never>?
     private var isReadingText = false
+    /// What the Editor opened with, to tell whether closing loses anything.
+    private let openedAnnotations: [Annotation]
+    private let openedCrop: CGRect?
     /// Shows a short message, such as "No text found".
     var showMessage: (@MainActor (String) -> Void)?
 
     init(captured: CapturedImage, annotations: [Annotation] = [], crop: CGRect? = nil) {
         self.captured = captured
+        openedAnnotations = annotations
+        openedCrop = crop
         canvas = EditorCanvasView(original: captured.image, scale: captured.scale, annotations: annotations, crop: crop)
         toolbar = EditorToolbar(canvas: canvas)
         window = EditorWindow(
@@ -190,7 +195,23 @@ final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
         return captured
     }
 
+    /// `Esc` or the Close button. The Screenshot itself is already in the
+    /// Library; only Annotations or a Crop made here would be lost, so ask
+    /// first when there are any.
     func canvasRequestsClose(_ canvas: EditorCanvasView) {
+        if canvas.annotations != openedAnnotations || canvas.crop != openedCrop {
+            let alert = NSAlert()
+            alert.messageText = "Discard your changes?"
+            alert.informativeText = "The Screenshot stays in History, but the markup you added here won't be kept."
+            alert.addButton(withTitle: "Discard")
+            alert.addButton(withTitle: "Keep Editing")
+            alert.buttons[0].hasDestructiveAction = true
+            guard alert.runModalInFront() == .alertFirstButtonReturn else {
+                window.makeKey()
+                window.makeFirstResponder(canvas)
+                return
+            }
+        }
         close(with: .closed)
     }
 
