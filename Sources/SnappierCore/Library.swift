@@ -52,4 +52,11 @@ public struct Library: Sendable {
             }
         }
     }
+
+    /// Replaces the Rendered image at `url` (a file this Library saved) in one
+    /// atomic step, so a reader never sees a half-written PNG.
+    public func replaceRendered(_ pngData: Data, at url: URL) throws {
+        try ensureFolderExists()
+        try pngData.write(to: url, options: .atomic)
+    }
 }
