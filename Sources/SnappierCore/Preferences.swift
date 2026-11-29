@@ -7,6 +7,8 @@ public struct Preferences: @unchecked Sendable {
         public static let libraryFolder = "libraryFolder"
         public static let shutterSound = "shutterSound"
         public static let microphoneID = "microphoneID"
+        public static let autoDeleteEnabled = "autoDelete.enabled"
+        public static let autoDeleteDays = "autoDelete.days"
     }
 
     public let defaults: UserDefaults
@@ -55,5 +57,25 @@ public struct Preferences: @unchecked Sendable {
                 defaults.removeObject(forKey: Key.microphoneID)
             }
         }
+    }
+
+    /// Auto-delete old captures. Off by default.
+    public var autoDeleteEnabled: Bool {
+        get { defaults.bool(forKey: Key.autoDeleteEnabled) }
+        nonmutating set { defaults.set(newValue, forKey: Key.autoDeleteEnabled) }
+    }
+
+    /// The auto-delete period in days, 1–365; 7 until changed.
+    public var autoDeleteDays: Int {
+        get {
+            let days = defaults.integer(forKey: Key.autoDeleteDays)
+            return days == 0 ? AutoDelete.defaultDays : AutoDelete.clampedDays(days)
+        }
+        nonmutating set { defaults.set(AutoDelete.clampedDays(newValue), forKey: Key.autoDeleteDays) }
+    }
+
+    /// The period in effect, or nil when auto-delete is off.
+    public var activeAutoDeleteDays: Int? {
+        autoDeleteEnabled ? autoDeleteDays : nil
     }
 }

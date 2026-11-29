@@ -1,9 +1,12 @@
 import CoreGraphics
 import Foundation
 
-/// History actions that have a key. Keep (`K`) arrives with Auto-delete.
+/// History actions that have a key.
 public enum HistoryAction: String, CaseIterable, Codable, Sendable {
-    case edit, copy, trash, toggleSelection, selectAll, trashSelected, paste
+    case edit, copy, trash
+    /// Keep a Capture from auto-delete, or stop keeping it.
+    case keep
+    case toggleSelection, selectAll, trashSelected, paste
     /// Focuses the search field.
     case find
 }
@@ -14,6 +17,7 @@ extension Keymap where Action == HistoryAction {
         .edit: KeyCombo("e"),
         .copy: KeyCombo("c"),
         .trash: KeyCombo("d"),
+        .keep: KeyCombo("k"),
         .toggleSelection: KeyCombo(KeyCombo.Named.space),
         .selectAll: KeyCombo("a", .command),
         .trashSelected: KeyCombo("d", .command),

@@ -138,6 +138,7 @@ extension HistoryAction {
         case .edit: "Edit"
         case .copy: "Copy"
         case .trash: "Move to Trash"
+        case .keep: "Keep (never auto-delete)"
         case .toggleSelection: "Select or deselect"
         case .selectAll: "Select all"
         case .trashSelected: "Move selected to Trash"

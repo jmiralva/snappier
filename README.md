@@ -2,7 +2,7 @@
 
 A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. No subscription, no cloud, no accounts: captures live in a local folder.
 
-> **Status:** early development. Area and window screenshots (`⌥⇧3` and `⌥⇧4`) open in the Editor, where you can draw rectangles, arrows, freehand lines, text, highlights, numbered Markers, and Blurs, and crop, then press `⌘C` or `Return` to copy and save. Click the menu bar icon for History: every Capture by date, where a click copies, a double-click re-edits, and you can drag one into another app. Search History by the text inside your Screenshots, copy a Screenshot's text with `⌘T`, or grab text from anywhere on screen with `⌥⇧2`. Record an area or a display as an MP4 with `⌥⇧5` (or `V` in the Overlay); stop with `⌘.`, `⌥⇧5`, or the menu bar icon, and the file is copied, ready to paste into Slack. Settings and About are in the menu bar icon's right-click menu.
+> **Status:** early development. Area and window screenshots (`⌥⇧3` and `⌥⇧4`) open in the Editor, where you can draw rectangles, arrows, freehand lines, text, highlights, numbered Markers, and Blurs, and crop, then press `⌘C` or `Return` to copy and save. Click the menu bar icon for History: every Capture by date, where a click copies, a double-click re-edits, and you can drag one into another app. Search History by the text inside your Screenshots, copy a Screenshot's text with `⌘T`, or grab text from anywhere on screen with `⌥⇧2`. Record an area or a display as an MP4 with `⌥⇧5` (or `V` in the Overlay); stop with `⌘.`, `⌥⇧5`, or the menu bar icon, and the file is copied, ready to paste into Slack. Settings and About are in the menu bar icon's right-click menu. Every shortcut can be changed in Settings › Shortcuts, and old captures can move to the Trash on their own (Settings › Auto-delete; press `K` in History to keep one).
 
 ## What it does (v1)
 
@@ -12,6 +12,8 @@ A small, free macOS menu bar app for screenshots and short screen recordings, wi
 - **Record** short MP4 clips of an area or a screen, with optional microphone
 - **Grab text** from anywhere on screen straight to the clipboard (OCR)
 - **Find past captures** from the menu bar, including searching by the text inside them
+- **Change any shortcut**, global or in-app, in Settings
+- **Auto-delete** old captures to the Trash after 1, 7, or 30 days (or your own number), except ones you keep
 - **Launch at login** and stay out of the Dock
 
 ## Requirements
@@ -43,7 +45,7 @@ Snappier isn't notarized, so you build it yourself and sign it with a certificat
 
 To update, pull and run `scripts/install.sh` again. Run the tests with `swift test`.
 
-Right-click the menu bar icon (or use **Settings…** at the bottom of History) for Settings: the Library folder, launch at login, the shutter sound, and the microphone used for Recordings.
+Right-click the menu bar icon (or use **Settings…** at the bottom of History) for Settings: the Library folder, launch at login, the shutter sound, auto-delete, the microphone used for Recordings, and every shortcut.
 
 ## Inspired by Zappy
 

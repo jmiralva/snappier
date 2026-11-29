@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var historyController: HistoryController?
     private var debugBridge: DebugBridge?
     private var settingsController: SettingsController?
+    private var autoDeleter: AutoDeleter?
     private let aboutController = AboutController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -89,7 +90,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         )
         self.historyController = historyController
-        let settingsController = SettingsController { [weak self] folder in
+        let autoDeleter = AutoDeleter(library: library)
+        autoDeleter.onSweep = { [weak self, weak historyController] in
+            guard let self, let library = self.autoDeleter?.library else { return }
+            textIndexer.update(with: library.items())
+            if historyController?.isOpen == true { historyController?.reload() }
+        }
+        self.autoDeleter = autoDeleter
+        let settingsController = SettingsController(autoDeleter: autoDeleter) { [weak self] folder in
             self?.libraryFolderDidChange(to: folder)
         }
         self.settingsController = settingsController
@@ -110,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Self.removeOrphanedCompanionFiles(in: library)
         Self.removeStaleTemporaryFiles(in: library)
+        autoDeleter.start()
         // Catch up on text from Captures made while Snappier wasn't running.
         textIndexer.update(with: library.items())
         NotificationCenter.default.addObserver(
@@ -150,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             },
             "shortcuts": { [weak settingsController] info in settingsController?.debugShortcuts(info) },
+            "autoDeleteSweep": { [weak self] _ in self?.autoDeleter?.sweep() },
             "about": { [weak self] info in
                 self?.aboutController.open()
                 if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {
@@ -167,6 +177,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let library = Library(folder: folder)
         captureCoordinator?.library = library
         historyController?.setLibrary(library)
+        autoDeleter?.library = library
+        autoDeleter?.sweep()
         Self.removeOrphanedCompanionFiles(in: library)
         Self.removeStaleTemporaryFiles(in: library)
     }

@@ -12,8 +12,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private let model: SettingsModel
     private let shortcuts = ShortcutsModel()
 
-    init(onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
-        let model = SettingsModel(onLibraryFolderChange: onLibraryFolderChange)
+    init(autoDeleter: AutoDeleter, onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
+        let model = SettingsModel(autoDeleter: autoDeleter, onLibraryFolderChange: onLibraryFolderChange)
         self.model = model
         super.init()
         // Rows come and go (Use Default, the approval note): refit after each change.
@@ -60,7 +60,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     /// For the debug bridge: lists the current values.
     func logDebugState() {
         model.refresh()
-        Log.app.info("Settings: folder=\(self.model.libraryPath, privacy: .public) shutter=\(self.model.shutterSound, privacy: .public) login=\(self.model.launchAtLogin, privacy: .public) mic=\(self.model.microphoneID, privacy: .public) mics=\(self.model.microphones.map(\.name).joined(separator: "|"), privacy: .public)")
+        Log.app.info("Settings: autoDelete=\(self.model.autoDeleteOn, privacy: .public)/\(self.model.autoDeleteDays, privacy: .public) folder=\(self.model.libraryPath, privacy: .public) shutter=\(self.model.shutterSound, privacy: .public) login=\(self.model.launchAtLogin, privacy: .public) mic=\(self.model.microphoneID, privacy: .public) mics=\(self.model.microphones.map(\.name).joined(separator: "|"), privacy: .public)")
     }
 
     /// For the debug bridge: Settings › Shortcuts.
@@ -87,6 +87,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
         if let path = info["folder"] { model.setLibraryFolder(path == "default" ? Library.defaultFolder : URL(fileURLWithPath: path)) }
         if let mic = info["mic"] { model.microphoneID = mic }
         if let tab = info["tab"].flatMap(SettingsTab.init(rawValue:)) { model.tab = tab }
+        if let value = info["autoDelete"] { model.setAutoDelete(value == "1") }
+        if let days = info["days"].flatMap(Int.init) { model.setAutoDeleteDays(days) }
         fitToContent()
         if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {
             panel?.setFrameTopLeftPoint(NSPoint(x: x, y: y))
@@ -159,6 +161,7 @@ struct Microphone: Hashable, Identifiable {
 @MainActor
 final class SettingsModel: ObservableObject {
     private let preferences = Preferences()
+    private let autoDeleter: AutoDeleter
     private let onLibraryFolderChange: @MainActor (URL) -> Void
 
     var onLayoutChange: (@MainActor () -> Void)?
@@ -176,6 +179,14 @@ final class SettingsModel: ObservableObject {
         didSet { if oldValue != launchAtLoginNeedsApproval { onLayoutChange?() } }
     }
     @Published private(set) var microphones: [Microphone] = []
+    @Published private(set) var autoDeleteOn = false {
+        didSet { if oldValue != autoDeleteOn { onLayoutChange?() } }
+    }
+    @Published private(set) var autoDeleteDays = AutoDelete.defaultDays
+    /// Custom is showing even when its value matches a preset, once picked.
+    @Published private(set) var autoDeleteCustom = false {
+        didSet { if oldValue != autoDeleteCustom { onLayoutChange?() } }
+    }
 
     @Published var shutterSound = true {
         didSet { preferences.playsShutterSound = shutterSound }
@@ -186,7 +197,8 @@ final class SettingsModel: ObservableObject {
         didSet { preferences.microphoneID = microphoneID }
     }
 
-    init(onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
+    init(autoDeleter: AutoDeleter, onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
+        self.autoDeleter = autoDeleter
         self.onLibraryFolderChange = onLibraryFolderChange
         refresh()
     }
@@ -205,6 +217,56 @@ final class SettingsModel: ObservableObject {
             microphones.append(Microphone(id: saved, name: "Unavailable microphone"))
         }
         microphoneID = saved
+        autoDeleteOn = preferences.autoDeleteEnabled
+        autoDeleteDays = preferences.autoDeleteDays
+        if !AutoDelete.presetDays.contains(autoDeleteDays) { autoDeleteCustom = true }
+    }
+
+    // MARK: Auto-delete
+
+    /// Turning it on uses the saved period (7 days the first time).
+    func setAutoDelete(_ on: Bool) {
+        guard on != preferences.autoDeleteEnabled else { return }
+        if on {
+            guard confirmTrashing(days: preferences.autoDeleteDays) else { return refresh() }
+        }
+        preferences.autoDeleteEnabled = on
+        refresh()
+        Log.app.info("Auto-delete \(on ? "on" : "off", privacy: .public), \(AutoDelete.periodText(days: self.autoDeleteDays), privacy: .public)")
+        if on { autoDeleter.sweep() }
+    }
+
+    /// A preset (1, 7, 30) or a custom number of days.
+    func setAutoDeleteDays(_ days: Int) {
+        let days = AutoDelete.clampedDays(days)
+        let old = preferences.autoDeleteDays
+        guard days != old else { return refresh() }
+        // Only a shorter period can move more Captures to the Trash right away.
+        if preferences.autoDeleteEnabled, days < old {
+            guard confirmTrashing(days: days) else { return refresh() }
+        }
+        preferences.autoDeleteDays = days
+        refresh()
+        Log.app.info("Auto-delete period set to \(AutoDelete.periodText(days: days), privacy: .public)")
+        if preferences.autoDeleteEnabled { autoDeleter.sweep() }
+    }
+
+    func chooseCustomPeriod(_ custom: Bool) {
+        autoDeleteCustom = custom
+    }
+
+    /// Asks before a change that moves Captures to the Trash right away.
+    /// True when nothing would move, or the person agreed.
+    private func confirmTrashing(days: Int) -> Bool {
+        let count = autoDeleter.expired(days: days).count
+        guard count > 0 else { return true }
+        let alert = NSAlert()
+        alert.messageText = "This will move \(count == 1 ? "1 capture" : "\(count) captures") to the Trash. Continue?"
+        alert.informativeText = "They're older than \(AutoDelete.periodText(days: days)). Kept captures stay."
+        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        Log.app.info("Asking before auto-delete moves \(count, privacy: .public) Capture(s)")
+        return alert.runModalInFront() == .alertFirstButtonReturn
     }
 
     func setLaunchAtLogin(_ on: Bool) {
@@ -292,6 +354,12 @@ struct SettingsView: View {
 struct GeneralSettingsView: View {
     @ObservedObject var model: SettingsModel
 
+    private var autoDeleteFooter: String {
+        model.autoDeleteOn
+            ? "Captures older than \(AutoDelete.periodText(days: model.autoDeleteDays)) move to the Trash. Kept captures (K in History) stay."
+            : "Captures stay until you delete them."
+    }
+
     var body: some View {
         // Laid out by hand rather than with a grouped Form: a Form scrolls
         // and won't report its full height, so the window would cut it off.
@@ -328,6 +396,42 @@ struct GeneralSettingsView: View {
                     Toggle("", isOn: $model.shutterSound)
                         .toggleStyle(.switch)
                         .labelsHidden()
+                }
+            }
+            SettingsSection("Auto-delete", footer: autoDeleteFooter) {
+                SettingsRow("Auto-delete old captures") {
+                    Toggle("", isOn: Binding(get: { model.autoDeleteOn }, set: { model.setAutoDelete($0) }))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                if model.autoDeleteOn {
+                    Divider()
+                    SettingsRow("Move to the Trash after") {
+                        Picker("", selection: Binding(
+                            get: { model.autoDeleteCustom ? 0 : model.autoDeleteDays },
+                            set: { choice in
+                                if choice == 0 {
+                                    model.chooseCustomPeriod(true)
+                                } else {
+                                    model.chooseCustomPeriod(false)
+                                    model.setAutoDeleteDays(choice)
+                                }
+                            }
+                        )) {
+                            ForEach(AutoDelete.presetDays, id: \.self) { days in
+                                Text(AutoDelete.periodText(days: days)).tag(days)
+                            }
+                            Text("Custom").tag(0)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    if model.autoDeleteCustom {
+                        Divider()
+                        SettingsRow("Days (1–365)") {
+                            CustomDaysField(days: model.autoDeleteDays) { model.setAutoDeleteDays($0) }
+                        }
+                    }
                 }
             }
             SettingsSection("Recordings", footer: "Used when the mic is on (press M in the Overlay).") {
@@ -397,5 +501,39 @@ struct SettingsRow<Content: View>: View {
             Spacer(minLength: 12)
             content
         }
+    }
+}
+
+/// A number field with a stepper for the custom auto-delete period. The
+/// value applies on Return or when the field loses focus, not per keystroke,
+/// so typing "30" doesn't briefly mean 3 days.
+private struct CustomDaysField: View {
+    let days: Int
+    let commit: (Int) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("", text: $text)
+                .frame(width: 48)
+                .multilineTextAlignment(.trailing)
+                .focused($focused)
+                .onSubmit(apply)
+                .onChange(of: focused) { _, isFocused in if !isFocused { apply() } }
+            Stepper("", value: Binding(get: { days }, set: { commit($0) }), in: AutoDelete.customRange)
+                .labelsHidden()
+        }
+        .onAppear { text = String(days) }
+        .onChange(of: days) { _, newValue in text = String(newValue) }
+    }
+
+    private func apply() {
+        guard let value = Int(text.trimmingCharacters(in: .whitespaces)) else {
+            text = String(days)
+            return
+        }
+        commit(value)
+        text = String(AutoDelete.clampedDays(value))
     }
 }

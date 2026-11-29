@@ -147,6 +147,9 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
             ? (total == 1 ? "1 capture" : "\(total) captures")
             : "\(shown) of \(total)"
         if indexer.pendingCount > 0 { text += " · reading text…" }
+        if let days = Preferences().activeAutoDeleteDays {
+            text += " · Auto-delete: \(AutoDelete.periodText(days: days))"
+        }
         countLabel.stringValue = text
         countLabel.sizeToFit()
     }
@@ -434,6 +437,18 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         reload()
     }
 
+    func historyGrid(_ grid: HistoryGridView, setKept kept: Bool, for url: URL) {
+        do {
+            try KeptMarker.setKept(kept, for: url)
+            grid.setKept(kept, for: url)
+            grid.flash(kept ? "Kept" : "Not kept", on: url)
+            Log.history.info("\(kept ? "Kept" : "Stopped keeping", privacy: .public) \(url.lastPathComponent, privacy: .public)")
+        } catch {
+            Log.history.error("Could not change Keep for \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            NSSound.beep()
+        }
+    }
+
     func historyGrid(_ grid: HistoryGridView, showInFinder url: URL) {
         close()
         NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -485,7 +500,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     }
 
     func logDebugState() {
-        Log.history.info("History state: open=\(self.isOpen, privacy: .public) items=\(self.grid.items.count, privacy: .public) hovered=\(self.grid.hovered?.lastPathComponent ?? "none", privacy: .public) selected=\(self.grid.selection.urls.count, privacy: .public) frame=\(NSStringFromRect(self.panel?.frame ?? .zero), privacy: .public) key=\(self.panel?.isKeyWindow ?? false, privacy: .public) first=\(self.items.map(\.url.lastPathComponent).prefix(3).joined(separator: " | "), privacy: .public)")
+        Log.history.info("History state: open=\(self.isOpen, privacy: .public) items=\(self.grid.items.count, privacy: .public) hovered=\(self.grid.hovered?.lastPathComponent ?? "none", privacy: .public) selected=\(self.grid.selection.urls.count, privacy: .public) kept=\(self.grid.kept.count, privacy: .public) footer=\(self.countLabel.stringValue, privacy: .public) frame=\(NSStringFromRect(self.panel?.frame ?? .zero), privacy: .public) key=\(self.panel?.isKeyWindow ?? false, privacy: .public) first=\(self.items.map(\.url.lastPathComponent).prefix(3).joined(separator: " | "), privacy: .public)")
     }
 
     private var items: [CaptureItem] { grid.items }

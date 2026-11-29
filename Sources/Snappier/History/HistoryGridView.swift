@@ -9,6 +9,7 @@ protocol HistoryGridDelegate: AnyObject {
     func historyGrid(_ grid: HistoryGridView, trash urls: [URL])
     func historyGrid(_ grid: HistoryGridView, showInFinder url: URL)
     func historyGrid(_ grid: HistoryGridView, copyText url: URL)
+    func historyGrid(_ grid: HistoryGridView, setKept kept: Bool, for url: URL)
     func historyGridPaste(_ grid: HistoryGridView)
     func historyGridFind(_ grid: HistoryGridView)
     func historyGridClose(_ grid: HistoryGridView)
@@ -70,8 +71,18 @@ final class HistoryGridView: NSView, NSDraggingSource {
 
     // MARK: Data
 
+    /// Captures kept from auto-delete, read from the files when items are set.
+    private(set) var kept: Set<URL> = []
+
+    /// Updates one Capture's pin badge after Keep is toggled.
+    func setKept(_ isKept: Bool, for url: URL) {
+        if isKept { kept.insert(url) } else { kept.remove(url) }
+        invalidate(url)
+    }
+
     func setItems(_ items: [CaptureItem], now: Date = Date()) {
         self.items = items
+        kept = Set(items.lazy.map(\.url).filter(KeptMarker.isKept))
         selection.prune(keeping: items)
         if let hovered, !items.contains(where: { $0.url == hovered }) { self.hovered = nil }
         relayout(now: now)
@@ -199,7 +210,7 @@ final class HistoryGridView: NSView, NSDraggingSource {
         return contextMenu(for: url)
     }
 
-    /// Copy, Copy Text, Edit, Show in Finder, Move to Trash. Keep arrives with Auto-delete.
+    /// Copy, Copy Text, Edit, Show in Finder, Keep, Move to Trash.
     func contextMenu(for url: URL) -> NSMenu {
         let menu = NSMenu()
         func add(_ title: String, _ action: HistoryAction?, _ handler: @escaping @MainActor () -> Void) {
@@ -220,6 +231,10 @@ final class HistoryGridView: NSView, NSDraggingSource {
             self.delegate?.historyGrid(self, showInFinder: url)
         }
         menu.addItem(.separator())
+        add("Keep", .keep) { [weak self] in self?.perform(.keep, on: url) }
+        menu.items.last?.state = kept.contains(url) ? .on : .off
+        menu.items.last?.toolTip = "Kept captures are never auto-deleted."
+
         if selection.urls.count > 1, selection.contains(url) {
             add("Move \(selection.urls.count) to Trash", .trashSelected) { [weak self] in self?.perform(.trashSelected, on: nil) }
         } else {
@@ -274,9 +289,11 @@ final class HistoryGridView: NSView, NSDraggingSource {
             guard !urls.isEmpty else { return NSSound.beep() }
             selection.clear()
             delegate?.historyGrid(self, trash: urls)
-        case .copy, .edit, .trash, .toggleSelection:
+        case .copy, .edit, .trash, .toggleSelection, .keep:
             guard let url else { return }
             switch action {
+            case .keep:
+                delegate?.historyGrid(self, setKept: !kept.contains(url), for: url)
             case .copy:
                 delegate?.historyGrid(self, copy: url)
             case .edit:
@@ -365,6 +382,9 @@ final class HistoryGridView: NSView, NSDraggingSource {
         if cell.item.kind == .recording {
             drawRecordingBadge(duration: thumbnails.duration(for: url), in: thumbRect)
         }
+        if kept.contains(url) {
+            drawKeptBadge(in: thumbRect)
+        }
 
         if let flash = flashes[url] {
             NSColor.black.withAlphaComponent(0.55).setFill()
@@ -406,6 +426,14 @@ final class HistoryGridView: NSView, NSDraggingSource {
         ]
         let size = caption.size(withAttributes: attributes)
         caption.draw(at: NSPoint(x: cell.rect.midX - size.width / 2, y: thumbRect.maxY + 2), withAttributes: attributes)
+    }
+
+    /// A small pin in the bottom-left corner: never auto-deleted.
+    private func drawKeptBadge(in thumbRect: CGRect) {
+        let badge = CGRect(x: thumbRect.minX + 5, y: thumbRect.maxY - 18 - 5, width: 18, height: 18)
+        NSColor.black.withAlphaComponent(0.62).setFill()
+        NSBezierPath(ovalIn: badge).fill()
+        drawSymbol("pin.fill", in: badge.insetBy(dx: 4.5, dy: 4), color: .white)
     }
 
     /// A small "▶︎ 0:12" in the bottom-right corner.
