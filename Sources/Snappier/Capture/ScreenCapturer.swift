@@ -3,33 +3,138 @@ import Foundation
 import ScreenCaptureKit
 import SnappierCore
 
-/// Captures still images of a display with ScreenCaptureKit, at full pixel
-/// resolution, without the cursor and without Snappier's own windows.
-struct ScreenCapturer: Sendable {
+/// Captures still images with ScreenCaptureKit, at full pixel resolution,
+/// without the cursor and without Snappier's own windows.
+///
+/// ScreenCaptureKit objects never leave this actor: callers pass display and
+/// window IDs in and get `CapturedImage`s back. Display captures reuse one
+/// cached `SCShareableContent`, so a capture doesn't wait for a fresh fetch.
+actor ScreenCapturer {
     enum CaptureError: LocalizedError {
         case displayNotFound(CGDirectDisplayID)
+        case windowNotFound(CGWindowID)
 
         var errorDescription: String? {
             switch self {
             case .displayNotFound(let id):
                 "No shareable display matches display ID \(id)."
+            case .windowNotFound(let id):
+                "No shareable window matches window ID \(id)."
             }
         }
     }
 
-    private static let snappierBundleID = AppIdentity.bundleID
+    /// The last fetched content, plus Snappier's own application in it.
+    private struct CachedContent {
+        let content: SCShareableContent
+        let ownApplication: SCRunningApplication?
+
+        func display(_ id: CGDirectDisplayID) -> SCDisplay? {
+            content.displays.first { $0.displayID == id }
+        }
+    }
+
+    private var cache: CachedContent?
+    /// Bumped by `invalidateContent()`. A fetch that started before an
+    /// invalidation is still used by its own capture but isn't cached.
+    private var generation = 0
+
+    /// Fetches content ahead of the first capture, but only when Snappier
+    /// already has Screen Recording access (otherwise the fetch would fail).
+    func warmUp() async {
+        guard CGPreflightScreenCaptureAccess() else {
+            Log.capture.info("Shareable content warm-up skipped: no Screen Recording access")
+            return
+        }
+        do {
+            _ = try await fetchContent(reason: "warm-up")
+        } catch {
+            Log.capture.error("Shareable content warm-up failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Drops the cached content; the next display capture fetches it again.
+    func invalidateContent() {
+        cache = nil
+        generation += 1
+    }
 
     func captureDisplay(_ id: CGDirectDisplayID) async throws -> CapturedImage {
+        let (cached, isFresh) = try await content(containing: id)
+        do {
+            return try await capture(id, from: cached)
+        } catch {
+            // Fresh content won't do better on a second try, and a permission
+            // error won't go away by refetching.
+            guard !isFresh, !CaptureErrors.isPermissionError(error) else { throw error }
+            Log.capture.info("Capture from cached content failed, retrying once: \(error.localizedDescription, privacy: .public)")
+            invalidateContent()
+            return try await capture(id, from: fetchContent(reason: "retry"))
+        }
+    }
+
+    /// Captures several displays at once, one ScreenCaptureKit capture each.
+    func captureDisplays(_ ids: [CGDirectDisplayID]) async throws -> [CGDirectDisplayID: CapturedImage] {
+        // Fetch at most once up front, so the concurrent captures share the cache.
+        if !ids.allSatisfy({ cache?.display($0) != nil }) {
+            _ = try await fetchContent(reason: cache == nil ? "invalidated" : "missing display")
+        }
+        return try await withThrowingTaskGroup(of: (CGDirectDisplayID, CapturedImage).self) { group in
+            for id in Set(ids) {
+                group.addTask { (id, try await self.captureDisplay(id)) }
+            }
+            var images: [CGDirectDisplayID: CapturedImage] = [:]
+            for try await (id, image) in group {
+                images[id] = image
+            }
+            return images
+        }
+    }
+
+    /// The IDs of every window ScreenCaptureKit can capture right now.
+    func shareableWindowIDs() async throws -> Set<CGWindowID> {
+        Set(try await SCShareableContent.current.windows.map(\.windowID))
+    }
+
+    func captureWindow(_ id: CGWindowID) async throws -> CapturedImage {
+        throw CaptureError.windowNotFound(id)
+    }
+
+    // MARK: - Content cache
+
+    /// Content that includes display `id`, and whether it was just fetched.
+    private func content(containing id: CGDirectDisplayID) async throws -> (CachedContent, isFresh: Bool) {
+        if let cache {
+            if cache.display(id) != nil { return (cache, false) }
+            return (try await fetchContent(reason: "missing display"), true)
+        }
+        return (try await fetchContent(reason: "invalidated"), true)
+    }
+
+    private func fetchContent(reason: String) async throws -> CachedContent {
+        let startedGeneration = generation
         let content = try await SCShareableContent.current
-        guard let display = content.displays.first(where: { $0.displayID == id }) else {
+        let fetched = CachedContent(
+            content: content,
+            ownApplication: content.applications.first { $0.bundleIdentifier == AppIdentity.bundleID }
+        )
+        if generation == startedGeneration {
+            cache = fetched
+        }
+        Log.capture.info("Shareable content fetched (\(reason, privacy: .public))")
+        return fetched
+    }
+
+    // MARK: - Capturing
+
+    private func capture(_ id: CGDirectDisplayID, from cached: CachedContent) async throws -> CapturedImage {
+        guard let display = cached.display(id) else {
             throw CaptureError.displayNotFound(id)
         }
 
         let filter = SCContentFilter(
             display: display,
-            excludingApplications: content.applications.filter {
-                $0.bundleIdentifier == Self.snappierBundleID
-            },
+            excludingApplications: cached.ownApplication.map { [$0] } ?? [],
             exceptingWindows: []
         )
         let scale = CGFloat(SCShareableContent.info(for: filter).pointPixelScale)
@@ -44,12 +149,5 @@ struct ScreenCapturer: Sendable {
             configuration: configuration
         )
         return CapturedImage(image: image, scale: scale, capturedAt: Date())
-    }
-
-    /// True when `error` means the user has not granted Screen Recording access.
-    static func isPermissionError(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        return nsError.domain == SCStreamErrorDomain
-            && nsError.code == SCStreamError.Code.userDeclined.rawValue
     }
 }

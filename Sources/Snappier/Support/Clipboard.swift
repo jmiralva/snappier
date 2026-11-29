@@ -10,8 +10,9 @@ enum Clipboard {
 
     /// Copies a PNG to the general pasteboard. PNG is written right away; TIFF
     /// is only promised, and built if an app asks for it (a 6K capture's TIFF
-    /// is about 80 MB).
-    static func copyImage(pngData: Data) {
+    /// is about 80 MB). Returns `false` if the pasteboard rejected the write.
+    @discardableResult
+    static func copyImage(pngData: Data) -> Bool {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
 
@@ -21,9 +22,11 @@ enum Clipboard {
         item.setDataProvider(provider, forTypes: [.tiff])
         tiffProvider = provider
 
-        if !pasteboard.writeObjects([item]) {
+        let didWrite = pasteboard.writeObjects([item])
+        if !didWrite {
             Log.capture.error("Could not write the screenshot to the clipboard")
         }
+        return didWrite
     }
 }
 

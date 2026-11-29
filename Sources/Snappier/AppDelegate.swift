@@ -5,6 +5,7 @@ import SnappierCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let didApplyDefaultLoginItemKey = "didApplyDefaultLoginItem"
 
+    private let capturer = ScreenCapturer()
     private var statusItemController: StatusItemController?
     private var captureCoordinator: CaptureCoordinator?
 
@@ -13,24 +14,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Bundle.main.url(forResource: "KeyboardShortcuts_KeyboardShortcuts", withExtension: "bundle") == nil {
             Log.app.error("KeyboardShortcuts resource bundle missing from Contents/Resources")
         }
-        let onCaptureArea: @MainActor () -> Void = { Log.app.info("Capture area requested") }
+        let onCaptureFullScreen: @MainActor () -> Void = { [weak self] in
+            guard let coordinator = self?.captureCoordinator else { return }
+            Task { await coordinator.captureFullScreen() }
+        }
+        // Temporary: ⌥⇧3 and "Capture area" take a full screen capture until
+        // area capture exists.
+        let onCaptureArea = onCaptureFullScreen
         let onCaptureWindow: @MainActor () -> Void = { Log.app.info("Capture window requested") }
         let statusItemController = StatusItemController(
             onCaptureArea: onCaptureArea,
             onCaptureWindow: onCaptureWindow,
-            onCaptureFullScreen: { [weak self] in
-                guard let coordinator = self?.captureCoordinator else { return }
-                Task { await coordinator.captureFullScreen() }
-            }
+            onCaptureFullScreen: onCaptureFullScreen
         )
         Shortcuts.install(onCaptureArea: onCaptureArea, onCaptureWindow: onCaptureWindow)
         self.statusItemController = statusItemController
         captureCoordinator = CaptureCoordinator(
             library: Library(),
-            capturer: ScreenCapturer(),
+            capturer: capturer,
             statusItem: statusItemController.statusItem
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screenParametersDidChange),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
         applyDefaultLoginItemOnce()
+        Task { [capturer] in await capturer.warmUp() }
+    }
+
+    /// Displays were added, removed, or rearranged: the cached shareable
+    /// content may no longer match them.
+    @objc private func screenParametersDidChange(_ notification: Notification) {
+        Log.capture.info("Screen parameters changed; invalidating shareable content")
+        Task { [capturer] in await capturer.invalidateContent() }
     }
 
     /// Launch at login is on by default: turn it on the first time Snappier runs.

@@ -22,6 +22,9 @@ enum PermissionGate {
             return false
         }
 
+        // macOS won't prompt again, but asking puts Snappier back in System
+        // Settings' list if its entry was removed there.
+        _ = CGRequestScreenCaptureAccess()
         showAccessNeededAlert()
         return false
     }
