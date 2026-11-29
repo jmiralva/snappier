@@ -257,6 +257,28 @@ final class CaptureCoordinator {
         }
     }
 
+    /// History's `⌘V`: the clipboard image becomes a new Screenshot, saved
+    /// to the Library like a Capture, and opens in the Editor.
+    func pasteFromClipboard() async {
+        guard let data = Clipboard.imageData(),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            Log.history.info("Paste: no image on the clipboard")
+            NSSound.beep()
+            Toast.show("No image to paste", below: statusItem)
+            return
+        }
+        let captured = CapturedImage(image: image, scale: Self.scale(of: source), capturedAt: Date())
+        do {
+            let (url, pngData) = try await Self.encodeAndSave(captured, to: library)
+            Log.history.info("Pasted a \(image.width, privacy: .public)x\(image.height, privacy: .public) image as \(url.lastPathComponent, privacy: .public)")
+            await edit(captured, saved: SavedOriginal(url: url, pngData: pngData))
+        } catch {
+            Log.history.error("Could not save the pasted image: \(error.localizedDescription, privacy: .public)")
+            showFailureAlert(title: "Couldn't save the pasted image", error: error)
+        }
+    }
+
     /// A PNG's scale from its DPI: 144 DPI is 2x. Defaults to 1.
     private static func scale(of source: CGImageSource) -> CGFloat {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]

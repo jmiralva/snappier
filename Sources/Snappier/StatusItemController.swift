@@ -1,24 +1,18 @@
 import AppKit
-@preconcurrency import KeyboardShortcuts
+import ServiceManagement
 
-/// Owns Snappier's menu bar item and its menu.
+/// Owns Snappier's menu bar item. Clicking it toggles History; right-clicking
+/// (or Control-clicking) shows a small menu, so Launch at login and Quit are
+/// always reachable.
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     let statusItem: NSStatusItem
 
-    private let onCaptureArea: @MainActor () -> Void
-    private let onCaptureWindow: @MainActor () -> Void
-    private let onCaptureFullScreen: @MainActor () -> Void
+    var onClick: (@MainActor () -> Void)?
+    private let menu = NSMenu()
     private let launchAtLoginItem: NSMenuItem
 
-    init(
-        onCaptureArea: @escaping @MainActor () -> Void,
-        onCaptureWindow: @escaping @MainActor () -> Void,
-        onCaptureFullScreen: @escaping @MainActor () -> Void
-    ) {
-        self.onCaptureArea = onCaptureArea
-        self.onCaptureWindow = onCaptureWindow
-        self.onCaptureFullScreen = onCaptureFullScreen
+    override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         launchAtLoginItem = NSMenuItem(
             title: "Launch at login",
@@ -27,67 +21,65 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         )
         super.init()
 
-        statusItem.button?.image = MenuBarIcon.make()
+        if let button = statusItem.button {
+            button.image = MenuBarIcon.make()
+            button.target = self
+            button.action = #selector(buttonClicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "Snappier"
+        }
 
-        let areaItem = NSMenuItem(
-            title: "Capture area",
-            action: #selector(captureArea),
-            keyEquivalent: ""
-        )
-        areaItem.target = self
-        areaItem.setShortcut(for: .captureArea)
-
-        let windowItem = NSMenuItem(
-            title: "Capture window",
-            action: #selector(captureWindow),
-            keyEquivalent: ""
-        )
-        windowItem.target = self
-        windowItem.setShortcut(for: .captureWindow)
-
-        let captureItem = NSMenuItem(
-            title: "Capture full screen",
-            action: #selector(captureFullScreen),
-            keyEquivalent: ""
-        )
-        captureItem.target = self
         launchAtLoginItem.target = self
-
         let quitItem = NSMenuItem(
             title: "Quit Snappier",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
-
-        let menu = NSMenu()
         menu.delegate = self
-        menu.addItem(areaItem)
-        menu.addItem(windowItem)
-        menu.addItem(captureItem)
-        menu.addItem(.separator())
         menu.addItem(launchAtLoginItem)
         menu.addItem(.separator())
         menu.addItem(quitItem)
+    }
+
+    @objc private func buttonClicked() {
+        let event = NSApp.currentEvent
+        let wantsMenu = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
+        if wantsMenu {
+            showMenu()
+        } else {
+            onClick?()
+        }
+    }
+
+    /// Attaching the menu only for this click keeps left clicks for History.
+    func showMenu() {
         statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        launchAtLoginItem.state = LoginItem.isEnabled ? .on : .off
-    }
-
-    @objc private func captureArea() {
-        onCaptureArea()
-    }
-
-    @objc private func captureWindow() {
-        onCaptureWindow()
-    }
-
-    @objc private func captureFullScreen() {
-        onCaptureFullScreen()
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            launchAtLoginItem.title = "Launch at login"
+            launchAtLoginItem.state = .on
+        case .requiresApproval:
+            launchAtLoginItem.title = "Launch at login (needs approval)…"
+            launchAtLoginItem.state = .mixed
+        default:
+            launchAtLoginItem.title = "Launch at login"
+            launchAtLoginItem.state = .off
+        }
     }
 
     @objc private func toggleLaunchAtLogin() {
+        if SMAppService.mainApp.status == .requiresApproval {
+            // Registered, but turned off in System Settings: only the user
+            // can approve it there.
+            Log.app.info("Launch at login needs approval; opening Login Items settings")
+            SMAppService.openSystemSettingsLoginItems()
+            return
+        }
         let turnOn = !LoginItem.isEnabled
         do {
             try LoginItem.setEnabled(turnOn)
@@ -95,5 +87,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         } catch {
             Log.app.error("Could not set launch at login to \(turnOn, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+        if SMAppService.mainApp.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+    }
+
+    func logMenuForDebug() {
+        menuNeedsUpdate(menu)
+        Log.app.info("Status menu: \(self.menu.items.map { $0.isSeparatorItem ? "—" : "\($0.title) (\($0.state.rawValue))" }.joined(separator: ", "), privacy: .public)")
     }
 }

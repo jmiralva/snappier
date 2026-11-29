@@ -45,6 +45,7 @@ final class DebugBridge {
         switch command {
         case "click": click(info)
         case "drag": drag(info)
+        case "move": move(info)
         case "key": key(info)
         case "type": type(info)
         case "windows": logWindows()
@@ -88,6 +89,11 @@ final class DebugBridge {
             mouse(.leftMouseDown, at: p, in: window, clickCount: n)
             mouse(.leftMouseUp, at: p, in: window, clickCount: n)
         }
+    }
+
+    private func move(_ info: [String: String]) {
+        guard let window = targetWindow else { return Log.app.error("No window to move in") }
+        mouse(.mouseMoved, at: point(info["x"], info["y"], in: window), in: window)
     }
 
     private func drag(_ info: [String: String]) {

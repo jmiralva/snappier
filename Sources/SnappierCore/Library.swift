@@ -39,17 +39,40 @@ public struct Library: Sendable {
     /// Never overwrites an existing file. If another capture takes the chosen
     /// name first, retries with the next free " (n)" name, up to
     /// `maxSaveAttempts`, then rethrows.
+    ///
+    /// The PNG is written under a hidden temporary name first and then renamed
+    /// into place without overwriting, so History never sees a half-written file.
     public func saveScreenshot(_ pngData: Data, capturedAt date: Date) throws -> URL {
         try ensureFolderExists()
+        let temp = folder.appendingPathComponent(".snappier-saving-\(UUID().uuidString).png")
+        try pngData.write(to: temp, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: temp) }
         var attempt = 1
         while true {
             let url = try nextURL(for: date, kind: .screenshot)
-            do {
-                try pngData.write(to: url, options: .withoutOverwriting)
+            if renamex_np(temp.path, url.path, UInt32(RENAME_EXCL)) == 0 {
                 return url
-            } catch CocoaError.fileWriteFileExists where attempt < Self.maxSaveAttempts {
-                attempt += 1
             }
+            let code = errno
+            guard code == EEXIST, attempt < Self.maxSaveAttempts else {
+                throw CocoaError(code == EEXIST ? .fileWriteFileExists : .fileWriteUnknown,
+                                 userInfo: [NSFilePathErrorKey: url.path,
+                                            NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)])
+            }
+            attempt += 1
+        }
+    }
+
+    /// Moves a Capture and its Companion file to the Trash.
+    /// `trash` is replaceable so tests don't fill the real Trash.
+    public func moveToTrash(
+        _ url: URL,
+        using trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) throws {
+        try trash(url)
+        let companion = CompanionFile.url(for: url)
+        if FileManager.default.fileExists(atPath: companion.path) {
+            try? trash(companion)
         }
     }
 

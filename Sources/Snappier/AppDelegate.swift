@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let capturer = ScreenCapturer()
     private var statusItemController: StatusItemController?
     private var captureCoordinator: CaptureCoordinator?
+    private var historyController: HistoryController?
     private var debugBridge: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -27,18 +28,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let coordinator = self?.captureCoordinator else { return }
             Task { await coordinator.captureWindow() }
         }
-        let statusItemController = StatusItemController(
-            onCaptureArea: onCaptureArea,
-            onCaptureWindow: onCaptureWindow,
-            onCaptureFullScreen: onCaptureFullScreen
-        )
+        let statusItemController = StatusItemController()
         Shortcuts.install(onCaptureArea: onCaptureArea, onCaptureWindow: onCaptureWindow)
         self.statusItemController = statusItemController
+        let library = Library()
         captureCoordinator = CaptureCoordinator(
-            library: Library(),
+            library: library,
             capturer: capturer,
             statusItem: statusItemController.statusItem
         )
+        let historyController = HistoryController(
+            library: library,
+            statusItem: statusItemController.statusItem,
+            actions: .init(
+                captureArea: onCaptureArea,
+                captureWindow: onCaptureWindow,
+                captureFullScreen: onCaptureFullScreen,
+                edit: { [weak self] url in
+                    guard let coordinator = self?.captureCoordinator else { return }
+                    Task { await coordinator.editExisting(url) }
+                },
+                pasteImage: { [weak self] in
+                    guard let coordinator = self?.captureCoordinator else { return }
+                    Task { await coordinator.pasteFromClipboard() }
+                }
+            )
+        )
+        self.historyController = historyController
+        statusItemController.onClick = { [weak historyController] in historyController?.toggle() }
+        Self.removeOrphanedCompanionFiles(in: library)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(screenParametersDidChange),
@@ -53,10 +71,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let path = info["path"], let coordinator = self?.captureCoordinator else { return }
                 Task { await coordinator.editExisting(URL(fileURLWithPath: path)) }
             },
+            "history": { [weak historyController] info in
+                switch info["action"] {
+                case "open": historyController?.open()
+                case "close": historyController?.close()
+                case "scroll": historyController?.debugScroll(toY: info["y"].flatMap(Double.init).map { CGFloat($0) })
+                default: historyController?.toggle()
+                }
+            },
+            "historyState": { [weak historyController] _ in historyController?.logDebugState() },
+            "historyMenu": { [weak historyController] info in historyController?.debugContextMenu(pick: info["pick"]) },
+            "statusMenu": { [weak statusItemController] _ in statusItemController?.logMenuForDebug() },
         ])
         debugBridge?.startIfEnabled()
         applyDefaultLoginItemOnce()
         Task { [capturer] in await capturer.warmUp() }
+    }
+
+    /// Companion files whose Rendered image was deleted or moved in Finder
+    /// would never be cleaned up otherwise.
+    private static func removeOrphanedCompanionFiles(in library: Library) {
+        for url in library.orphanedCompanionFiles() {
+            do {
+                try FileManager.default.removeItem(at: url)
+                Log.history.info("Removed orphaned Companion file \(url.lastPathComponent, privacy: .public)")
+            } catch {
+                Log.history.error("Could not remove \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Displays were added, removed, or rearranged: the cached shareable
