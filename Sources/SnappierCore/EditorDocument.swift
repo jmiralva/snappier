@@ -29,6 +29,12 @@ public struct EditorDocument: Sendable {
         annotations = newAnnotations
     }
 
+    /// Swaps the list without recording a step. For live previews during a
+    /// drag; restore the starting list and `apply` the result to record it.
+    public mutating func replaceWithoutHistory(_ newAnnotations: [Annotation]) {
+        annotations = newAnnotations
+    }
+
     public mutating func add(_ annotation: Annotation) {
         apply(annotations + [annotation])
     }

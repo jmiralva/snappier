@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let capturer = ScreenCapturer()
     private var statusItemController: StatusItemController?
     private var captureCoordinator: CaptureCoordinator?
+    private var debugBridge: DebugBridge?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -44,6 +45,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        debugBridge = DebugBridge(handlers: [
+            "captureArea": { _ in onCaptureArea() },
+            "captureWindow": { _ in onCaptureWindow() },
+            "captureFullScreen": { _ in onCaptureFullScreen() },
+            "edit": { [weak self] info in
+                guard let path = info["path"], let coordinator = self?.captureCoordinator else { return }
+                Task { await coordinator.editExisting(URL(fileURLWithPath: path)) }
+            },
+        ])
+        debugBridge?.startIfEnabled()
         applyDefaultLoginItemOnce()
         Task { [capturer] in await capturer.warmUp() }
     }

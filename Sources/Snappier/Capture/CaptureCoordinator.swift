@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SnappierCore
 
 /// Runs a screenshot from start to finish: permission, capture, shutter sound,
@@ -208,21 +209,115 @@ final class CaptureCoordinator {
         await finish(captured)
     }
 
-    /// Plays the shutter, saves, copies, and confirms with a toast.
+    /// Plays the shutter and saves the Original right away, so nothing is
+    /// ever lost, then opens the Editor once this capture's guard is released.
     private func finish(_ captured: CapturedImage) async {
         ShutterSound.play()
+        var saved: SavedOriginal?
         do {
             let (url, pngData) = try await Self.encodeAndSave(captured, to: library)
+            saved = SavedOriginal(url: url, pngData: pngData)
+            Log.capture.info("Saved screenshot (\(captured.image.width, privacy: .public)x\(captured.image.height, privacy: .public) px) to \(url.path, privacy: .public)")
+        } catch {
+            Log.capture.error("Save failed: \(error.localizedDescription, privacy: .public)")
+            // Saving failed: the clipboard is the only copy, so fill it now.
+            if let pngData = ImageEncoding.png(from: captured.image, scale: captured.scale), Clipboard.copyImage(pngData: pngData) {
+                Toast.show("Copied, not saved", below: statusItem)
+            }
+            showFailureAlert(title: "Couldn't save the screenshot", error: error)
+            return
+        }
+        // The Editor can stay open for a while; a new capture may start meanwhile.
+        Task { [weak self] in await self?.edit(captured, saved: saved) }
+    }
+
+    private struct SavedOriginal {
+        let url: URL
+        let pngData: Data
+    }
+
+    /// Opens a Screenshot from the Library in the Editor. With a Companion
+    /// file, its Original and Annotations come back editable; without one,
+    /// the PNG itself is the Original.
+    func editExisting(_ url: URL) async {
+        do {
+            let companion = try CompanionFile.read(for: url)
+            let pngData = try companion?.originalPNG ?? Data(contentsOf: url)
+            guard let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw SaveError.encodingFailed
+            }
+            let scale = companion.map { CGFloat($0.scale) } ?? Self.scale(of: source)
+            let capturedAt = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+            let captured = CapturedImage(image: image, scale: scale, capturedAt: capturedAt)
+            await edit(captured, saved: SavedOriginal(url: url, pngData: pngData), annotations: companion?.annotations ?? [])
+        } catch {
+            Log.editor.error("Could not open \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            showFailureAlert(title: "Couldn't open the screenshot", error: error)
+        }
+    }
+
+    /// A PNG's scale from its DPI: 144 DPI is 2x. Defaults to 1.
+    private static func scale(of source: CGImageSource) -> CGFloat {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        guard let dpi = properties?[kCGImagePropertyDPIWidth] as? Double, dpi > 0 else { return 1 }
+        return max(1, (dpi / 72).rounded())
+    }
+
+    /// Opens the Editor. `⌘C`/`Return` copies the Rendered image, replaces
+    /// the saved PNG with it, and writes the Companion file.
+    private func edit(_ captured: CapturedImage, saved: SavedOriginal?, annotations: [Annotation] = []) async {
+        let editor = EditorController(captured: captured, annotations: annotations)
+        guard case .finished(let rendered, let annotations) = await editor.run() else { return }
+        let library = library
+        do {
+            let pngData = try await Self.encodeRendered(rendered, annotations: annotations, original: saved, library: library)
             if Clipboard.copyImage(pngData: pngData) {
                 Toast.show("Copied", below: statusItem)
             } else {
                 Toast.show("Saved, not copied", below: statusItem)
             }
-            Log.capture.info("Saved screenshot (\(captured.image.width, privacy: .public)x\(captured.image.height, privacy: .public) px) to \(url.path, privacy: .public)")
         } catch {
-            Log.capture.error("Save failed: \(error.localizedDescription, privacy: .public)")
+            Log.editor.error("Saving the Rendered image failed: \(error.localizedDescription, privacy: .public)")
+            if let pngData = ImageEncoding.png(from: rendered.image, scale: rendered.scale), Clipboard.copyImage(pngData: pngData) {
+                Toast.show("Copied, not saved", below: statusItem)
+            }
             showFailureAlert(title: "Couldn't save the screenshot", error: error)
         }
+    }
+
+    /// Encodes the Rendered image, writes it over the saved Original, and
+    /// writes the Companion file with the Original and its Annotations.
+    /// With no Annotations, the saved Original already is the Rendered image.
+    @concurrent
+    private nonisolated static func encodeRendered(
+        _ rendered: CapturedImage,
+        annotations: [Annotation],
+        original: SavedOriginal?,
+        library: Library
+    ) async throws -> Data {
+        guard let pngData = ImageEncoding.png(from: rendered.image, scale: rendered.scale) else {
+            throw SaveError.encodingFailed
+        }
+        guard let original else {
+            _ = try library.saveScreenshot(pngData, capturedAt: rendered.capturedAt)
+            return pngData
+        }
+        if annotations.isEmpty {
+            // Re-editing that removed every Annotation: the PNG on disk still
+            // shows the old ones, so put the Original back.
+            let companionURL = CompanionFile.url(for: original.url)
+            if FileManager.default.fileExists(atPath: companionURL.path) {
+                try library.replaceRendered(pngData, at: original.url)
+                try FileManager.default.removeItem(at: companionURL)
+            }
+            return pngData
+        }
+        try CompanionFile(originalPNG: original.pngData, scale: Double(rendered.scale), annotations: annotations)
+            .write(for: original.url)
+        try library.replaceRendered(pngData, at: original.url)
+        Log.editor.info("Saved Rendered image with \(annotations.count, privacy: .public) Annotation(s) to \(original.url.path, privacy: .public)")
+        return pngData
     }
 
     /// Encodes and writes the PNG off the main actor.
