@@ -5,8 +5,9 @@ import SnappierCore
 /// something or cancel.
 ///
 /// The Overlay must never trap the user, so besides `Esc` and a right-click
-/// it also cancels when Snappier loses activation, when Snappier can't become
-/// active within 300 ms, and when the displays change.
+/// it also cancels when Snappier loses activation or another app comes
+/// forward, when the Overlay can't take keys within 300 ms, and when the
+/// displays change.
 @MainActor
 final class OverlayController: OverlayViewDelegate {
     private static let activationTimeout: Duration = .milliseconds(300)
@@ -23,6 +24,7 @@ final class OverlayController: OverlayViewDelegate {
     private var hoveredWindow: WindowInfo?
     private var windows: [OverlayWindow] = []
     private var observers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var activationTimeoutTask: Task<Void, Never>?
     private var continuation: CheckedContinuation<OverlayOutcome, Never>?
     private var hasStarted = false
@@ -84,14 +86,27 @@ final class OverlayController: OverlayViewDelegate {
             // activation with whatever they switched to.
             controller.finish(.cancelled, reactivatingPreviousApp: false)
         }
+        // Snappier may not have been activated (the Overlay is a non-activating
+        // panel), so also watch for any other app coming forward.
+        let workspaceToken = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self, !self.hasFinished, app != NSRunningApplication.current else { return }
+                self.finish(.cancelled, reactivatingPreviousApp: false)
+            }
+        }
+        workspaceObservers.append(workspaceToken)
         observe(NSApplication.didChangeScreenParametersNotification) { controller in
             Log.capture.info("Displays changed while the Overlay was up; cancelling")
             controller.finish(.cancelled)
         }
         activationTimeoutTask = Task { [weak self] in
             try? await Task.sleep(for: Self.activationTimeout)
-            guard !Task.isCancelled, let self, !self.hasFinished, !NSApp.isActive else { return }
-            Log.capture.error("Overlay could not activate")
+            guard !Task.isCancelled, let self, !self.hasFinished,
+                  !self.windows.contains(where: \.isKeyWindow) else { return }
+            Log.capture.error("Overlay could not take keys")
             self.finish(.cancelled)
         }
     }
@@ -143,6 +158,10 @@ final class OverlayController: OverlayViewDelegate {
             NotificationCenter.default.removeObserver(token)
         }
         observers = []
+        for token in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
+        }
+        workspaceObservers = []
         for window in windows {
             window.orderOut(nil)
             window.close()

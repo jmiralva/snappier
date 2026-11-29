@@ -2,15 +2,21 @@ import AppKit
 
 /// A borderless window covering one display, menu bar and Dock included,
 /// that shows that display's frozen image through an `OverlayView`.
-final class OverlayWindow: NSWindow {
+///
+/// It is a non-activating panel: it takes keys and clicks even when macOS
+/// declines to activate Snappier (it does for Captures started from the
+/// menu bar or History rather than a hotkey).
+final class OverlayWindow: NSPanel {
     let overlayView: OverlayView
 
     var displayID: CGDirectDisplayID { overlayView.frozen.displayID }
 
     init(frozen: FrozenDisplay, mode: OverlayMode, delegate: OverlayViewDelegate) {
         overlayView = OverlayView(frozen: frozen, mode: mode)
-        super.init(contentRect: frozen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        super.init(contentRect: frozen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         overlayView.delegate = delegate
+        becomesKeyOnlyIfNeeded = false
+        hidesOnDeactivate = false
 
         level = .screenSaver
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
