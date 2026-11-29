@@ -10,10 +10,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        let statusItemController = StatusItemController(onCaptureFullScreen: { [weak self] in
-            guard let coordinator = self?.captureCoordinator else { return }
-            Task { await coordinator.captureFullScreen() }
-        })
+        if Bundle.main.url(forResource: "KeyboardShortcuts_KeyboardShortcuts", withExtension: "bundle") == nil {
+            Log.app.error("KeyboardShortcuts resource bundle missing from Contents/Resources")
+        }
+        let onCaptureArea: @MainActor () -> Void = { Log.app.info("Capture area requested") }
+        let onCaptureWindow: @MainActor () -> Void = { Log.app.info("Capture window requested") }
+        let statusItemController = StatusItemController(
+            onCaptureArea: onCaptureArea,
+            onCaptureWindow: onCaptureWindow,
+            onCaptureFullScreen: { [weak self] in
+                guard let coordinator = self?.captureCoordinator else { return }
+                Task { await coordinator.captureFullScreen() }
+            }
+        )
+        Shortcuts.install(onCaptureArea: onCaptureArea, onCaptureWindow: onCaptureWindow)
         self.statusItemController = statusItemController
         captureCoordinator = CaptureCoordinator(
             library: Library(),

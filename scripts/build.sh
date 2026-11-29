@@ -7,14 +7,29 @@ cd "$(dirname "$0")/.."
 
 IDENTITY="Snappier Local Signing"
 APP="build/Snappier.app"
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Resources/Info.plist)"
 
 swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Snappier"
+BIN_DIR="$(swift build -c release --show-bin-path)"
+BIN="$BIN_DIR/Snappier"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Snappier"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+
+# SwiftPM resource bundles (e.g. KeyboardShortcuts) must sit in Contents/Resources:
+# the generated Bundle.module looks there first and has no .build fallback.
+shopt -s nullglob
+for bundle in "$BIN_DIR"/*.bundle; do
+    ditto "$bundle" "$APP/Contents/Resources/$(basename "$bundle")"
+done
+shopt -u nullglob
+if grep -qi keyboardshortcuts Package.resolved \
+    && [[ ! -d "$APP/Contents/Resources/KeyboardShortcuts_KeyboardShortcuts.bundle" ]]; then
+    echo "KeyboardShortcuts resource bundle was not copied" >&2
+    exit 1
+fi
 
 SHA1="$(security find-identity -p codesigning | awk "/$IDENTITY/{print \$2; exit}")"
 if [[ -z "$SHA1" ]]; then
@@ -22,7 +37,7 @@ if [[ -z "$SHA1" ]]; then
     exit 1
 fi
 
-if ! output="$(codesign --force --timestamp=none -s "$SHA1" -i dev.snappier.app "$APP" 2>&1)"; then
+if ! output="$(codesign --force --timestamp=none -s "$SHA1" -i "$BUNDLE_ID" "$APP" 2>&1)"; then
     echo "$output" >&2
     if grep -qE 'CSSMERR_TP_NOT_TRUSTED|errSecInternalComponent' <<<"$output"; then
         # Export the public certificate (no private key) outside the repo so the
@@ -41,4 +56,5 @@ if ! output="$(codesign --force --timestamp=none -s "$SHA1" -i dev.snappier.app 
 fi
 
 [[ -n "$output" ]] && echo "$output"
+codesign --verify --strict --verbose=2 "$APP"
 echo "Built and signed $APP"

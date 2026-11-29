@@ -17,7 +17,7 @@ struct ScreenCapturer: Sendable {
         }
     }
 
-    private static let snappierBundleID = "dev.snappier.app"
+    private static let snappierBundleID = AppIdentity.bundleID
 
     func captureDisplay(_ id: CGDirectDisplayID) async throws -> CapturedImage {
         let content = try await SCShareableContent.current
