@@ -59,6 +59,7 @@ public enum EditorAction: String, CaseIterable, Codable, Sendable {
     case copyAndClose, copyAndCloseAlternate
     case undo, redo, redoAlternate
     case deleteSelection, deleteSelectionForward
+    case copyText
 }
 
 /// Maps key combos to actions for one group of shortcuts.
@@ -109,6 +110,7 @@ extension Keymap where Action == EditorAction {
         .redoAlternate: KeyCombo("y", .command),
         .deleteSelection: KeyCombo(KeyCombo.Named.delete),
         .deleteSelectionForward: KeyCombo(KeyCombo.Named.forwardDelete),
+        .copyText: KeyCombo("t", .command),
     ])
 }
 

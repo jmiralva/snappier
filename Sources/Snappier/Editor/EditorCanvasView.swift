@@ -9,6 +9,7 @@ protocol EditorCanvasDelegate: AnyObject {
     func canvas(_ canvas: EditorCanvasView, isDrawingAt point: NSPoint)
     func canvasDidFinishDrawing(_ canvas: EditorCanvasView)
     func canvasRequestsCopyAndClose(_ canvas: EditorCanvasView)
+    func canvasRequestsCopyText(_ canvas: EditorCanvasView)
     func canvasRequestsClose(_ canvas: EditorCanvasView)
 }
 
@@ -398,7 +399,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         guard combo.modifiers.contains(.command) else { return super.performKeyEquivalent(with: event) }
         if isEditingText {
             // While typing, only finishing is ours; undo and the rest belong to the text.
-            guard let action = KeymapStore.editor.action(for: combo), action == .copyAndClose else {
+            guard let action = KeymapStore.editor.action(for: combo), action == .copyAndClose || action == .copyText else {
                 return super.performKeyEquivalent(with: event)
             }
         }
@@ -439,6 +440,9 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         case .copyAndClose, .copyAndCloseAlternate:
             endTextEditing()
             delegate?.canvasRequestsCopyAndClose(self)
+        case .copyText:
+            endTextEditing()
+            delegate?.canvasRequestsCopyText(self)
         case .undo: undo()
         case .redo, .redoAlternate: redo()
         case .deleteSelection, .deleteSelectionForward:

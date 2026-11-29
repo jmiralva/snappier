@@ -8,7 +8,9 @@ protocol HistoryGridDelegate: AnyObject {
     func historyGrid(_ grid: HistoryGridView, edit url: URL)
     func historyGrid(_ grid: HistoryGridView, trash urls: [URL])
     func historyGrid(_ grid: HistoryGridView, showInFinder url: URL)
+    func historyGrid(_ grid: HistoryGridView, copyText url: URL)
     func historyGridPaste(_ grid: HistoryGridView)
+    func historyGridFind(_ grid: HistoryGridView)
     func historyGridClose(_ grid: HistoryGridView)
 }
 
@@ -24,8 +26,10 @@ final class HistoryGridView: NSView, NSDraggingSource {
     private(set) var layout = HistoryLayout(width: 0, groups: [])
     private(set) var hovered: URL?
     private(set) var selection = HistorySelection()
-    /// Captures that just got copied, with when the "Copied" flash ends.
-    private var flashes: [URL: ContinuousClock.Instant] = [:]
+    /// Captures showing a short message ("Copied"), with when it ends.
+    private var flashes: [URL: (text: String, end: ContinuousClock.Instant)] = [:]
+    /// Shown instead of the grid when nothing matches a search.
+    var emptyMessage: (title: String, hint: String) = ("No captures yet", "Screenshots you take show up here.")
     private var mouseDown: (point: NSPoint, url: URL?, button: HoverButton?)?
     private var trackingArea: NSTrackingArea?
 
@@ -195,7 +199,7 @@ final class HistoryGridView: NSView, NSDraggingSource {
         return contextMenu(for: url)
     }
 
-    /// Copy, Show in Finder, Move to Trash. Copy Text (M6) and Keep (M10) join later.
+    /// Copy, Copy Text, Edit, Show in Finder, Move to Trash. Keep arrives with Auto-delete.
     func contextMenu(for url: URL) -> NSMenu {
         let menu = NSMenu()
         func add(_ title: String, _ action: HistoryAction?, _ handler: @escaping @MainActor () -> Void) {
@@ -204,6 +208,12 @@ final class HistoryGridView: NSView, NSDraggingSource {
             menu.addItem(item)
         }
         add("Copy", .copy) { [weak self] in self?.perform(.copy, on: url) }
+        if CaptureKind(fileExtension: url.pathExtension) == .screenshot {
+            add("Copy Text", nil) { [weak self] in
+                guard let self else { return }
+                self.delegate?.historyGrid(self, copyText: url)
+            }
+        }
         add("Edit", .edit) { [weak self] in self?.perform(.edit, on: url) }
         add("Show in Finder", nil) { [weak self] in
             guard let self else { return }
@@ -254,6 +264,8 @@ final class HistoryGridView: NSView, NSDraggingSource {
         switch action {
         case .paste:
             delegate?.historyGridPaste(self)
+        case .find:
+            delegate?.historyGridFind(self)
         case .selectAll:
             selection.selectAll(items)
             needsDisplay = true
@@ -278,14 +290,14 @@ final class HistoryGridView: NSView, NSDraggingSource {
         }
     }
 
-    /// Shows "Copied" over a thumbnail for a moment.
-    func flashCopied(_ url: URL) {
+    /// Shows a short message ("Copied") over a thumbnail for a moment.
+    func flash(_ text: String, on url: URL) {
         let end = ContinuousClock.now + Self.flashDuration
-        flashes[url] = end
+        flashes[url] = (text, end)
         invalidate(url)
         Task { [weak self] in
             try? await Task.sleep(for: Self.flashDuration)
-            guard let self, self.flashes[url] == end else { return }
+            guard let self, self.flashes[url]?.end == end else { return }
             self.flashes[url] = nil
             self.invalidate(url)
         }
@@ -350,10 +362,10 @@ final class HistoryGridView: NSView, NSDraggingSource {
             drawSymbol("film", in: thumbRect.insetBy(dx: thumbRect.width * 0.35, dy: thumbRect.height * 0.3), color: .tertiaryLabelColor)
         }
 
-        if flashes[url] != nil {
+        if let flash = flashes[url] {
             NSColor.black.withAlphaComponent(0.55).setFill()
             rounded.fill()
-            let text = "Copied" as NSString
+            let text = flash.text as NSString
             let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white]
             let size = text.size(withAttributes: attributes)
             text.draw(at: NSPoint(x: thumbRect.midX - size.width / 2, y: thumbRect.midY - size.height / 2), withAttributes: attributes)
@@ -393,9 +405,9 @@ final class HistoryGridView: NSView, NSDraggingSource {
     }
 
     private func drawEmptyState() {
-        let title = "No captures yet" as NSString
+        let title = emptyMessage.title as NSString
         let titleAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor]
-        let hint = "Screenshots you take show up here." as NSString
+        let hint = emptyMessage.hint as NSString
         let hintAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor]
         let titleSize = title.size(withAttributes: titleAttributes)
         let hintSize = hint.size(withAttributes: hintAttributes)

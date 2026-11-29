@@ -3,8 +3,10 @@ import SnappierCore
 
 /// What the Editor hands back when it closes.
 enum EditorOutcome {
-    /// `⌘C` or `Return`: the Rendered image and the Annotations it was made from.
-    case finished(rendered: CapturedImage, annotations: [Annotation], crop: CGRect?)
+    /// `⌘C` or `Return`: the Rendered image and the Annotations it was made
+    /// from. `⌘T` also finishes, with the text found in the Rendered image,
+    /// which goes to the clipboard instead of the image.
+    case finished(rendered: CapturedImage, annotations: [Annotation], crop: CGRect?, text: String? = nil)
     /// `Esc`: nothing to save.
     case closed
 }
@@ -30,6 +32,9 @@ final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
     private let toolbar: EditorToolbar
     private var toolbarAtTop = false
     private var continuation: CheckedContinuation<EditorOutcome, Never>?
+    private var isReadingText = false
+    /// Shows a short message, such as "No text found".
+    var showMessage: (@MainActor (String) -> Void)?
 
     init(captured: CapturedImage, annotations: [Annotation] = [], crop: CGRect? = nil) {
         self.captured = captured
@@ -142,18 +147,47 @@ final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
     func canvasDidFinishDrawing(_ canvas: EditorCanvasView) {}
 
     func canvasRequestsCopyAndClose(_ canvas: EditorCanvasView) {
+        guard !isReadingText else { return }
+        let rendered = render()
+        close(with: .finished(rendered: rendered, annotations: canvas.annotations, crop: canvas.crop))
+    }
+
+    /// `⌘T`: reads the text in the Rendered image, so Blurred text stays
+    /// hidden. With no text, the Editor stays open.
+    func canvasRequestsCopyText(_ canvas: EditorCanvasView) {
+        guard !isReadingText else { return }
+        isReadingText = true
+        let rendered = render()
         let annotations = canvas.annotations
         let crop = canvas.crop
-        let rendered: CapturedImage
-        if annotations.isEmpty && crop == nil {
-            rendered = captured
-        } else if let image = AnnotationRenderer.render(original: captured.image, annotations: annotations, scale: captured.scale, crop: crop) {
-            rendered = CapturedImage(image: image, scale: captured.scale, capturedAt: captured.capturedAt)
-        } else {
-            Log.editor.error("Rendering failed; copying the Original instead")
-            rendered = captured
+        Task {
+            let text: String
+            do {
+                text = try await TextRecognition.text(in: rendered.image, scale: rendered.scale)
+            } catch {
+                Log.editor.error("Text recognition failed: \(error.localizedDescription, privacy: .public)")
+                text = ""
+            }
+            isReadingText = false
+            guard !text.isEmpty else {
+                Log.editor.info("Copy Text: no text found")
+                NSSound.beep()
+                showMessage?("No text found")
+                return
+            }
+            close(with: .finished(rendered: rendered, annotations: annotations, crop: crop, text: text))
         }
-        close(with: .finished(rendered: rendered, annotations: annotations, crop: crop))
+    }
+
+    private func render() -> CapturedImage {
+        let annotations = canvas.annotations
+        let crop = canvas.crop
+        if annotations.isEmpty && crop == nil { return captured }
+        if let image = AnnotationRenderer.render(original: captured.image, annotations: annotations, scale: captured.scale, crop: crop) {
+            return CapturedImage(image: image, scale: captured.scale, capturedAt: captured.capturedAt)
+        }
+        Log.editor.error("Rendering failed; using the Original instead")
+        return captured
     }
 
     func canvasRequestsClose(_ canvas: EditorCanvasView) {

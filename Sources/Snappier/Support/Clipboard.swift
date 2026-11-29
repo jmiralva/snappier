@@ -29,6 +29,15 @@ enum Clipboard {
         return didWrite
     }
 
+    /// Copies plain text (recognized text).
+    @discardableResult
+    static func copyText(_ text: String) -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        tiffProvider = nil
+        return pasteboard.setString(text, forType: .string)
+    }
+
     /// Copies a file (a Recording) so apps that take files can paste it.
     @discardableResult
     static func copyFile(_ url: URL) -> Bool {

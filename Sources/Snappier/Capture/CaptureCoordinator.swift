@@ -67,27 +67,31 @@ final class CaptureCoordinator {
     /// Freezes every display under the Overlay and captures the Selection,
     /// or the whole display on `Space`.
     func captureArea() async {
-        await run {
-            let displays = try await freezeDisplays()
-            let outcome = await OverlayController(displays: displays, mode: .area).run()
-            switch outcome {
-            case .selection(let displayID, let localRect):
-                guard let frozen = displays.first(where: { $0.displayID == displayID }) else { return nil }
-                let pixels = SelectionGeometry.pixelRect(
-                    forLocal: localRect,
-                    displayHeight: frozen.frame.height,
-                    scale: frozen.captured.scale
-                )
-                Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
-                guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw StageError.cropFailed }
-                return cropped
-            case .wholeDisplay(let displayID):
-                Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
-                return displays.first { $0.displayID == displayID }?.captured
-            case .window, .cancelled:
-                Log.capture.info("Area capture cancelled")
-                return nil
-            }
+        await run { try await selectArea(logName: "Area") }
+    }
+
+    /// The Overlay in Area mode: the Selection, the whole display on `Space`,
+    /// or nil when cancelled.
+    private func selectArea(logName: String) async throws -> CapturedImage? {
+        let displays = try await freezeDisplays()
+        let outcome = await OverlayController(displays: displays, mode: .area).run()
+        switch outcome {
+        case .selection(let displayID, let localRect):
+            guard let frozen = displays.first(where: { $0.displayID == displayID }) else { return nil }
+            let pixels = SelectionGeometry.pixelRect(
+                forLocal: localRect,
+                displayHeight: frozen.frame.height,
+                scale: frozen.captured.scale
+            )
+            Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
+            guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw StageError.cropFailed }
+            return cropped
+        case .wholeDisplay(let displayID):
+            Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
+            return displays.first { $0.displayID == displayID }?.captured
+        case .window, .cancelled:
+            Log.capture.info("\(logName, privacy: .public) capture cancelled")
+            return nil
         }
     }
 
@@ -180,9 +184,42 @@ final class CaptureCoordinator {
         }
     }
 
+    /// Text capture: select an area in the Overlay, and its text goes to the
+    /// clipboard. Nothing is saved and no Editor opens.
+    func captureText() async {
+        await run(stage: { try await selectArea(logName: "Text") }, then: { [weak self] captured in
+            await self?.copyText(from: captured)
+        })
+    }
+
+    private func copyText(from captured: CapturedImage) async {
+        let text: String
+        do {
+            text = try await TextRecognition.text(in: captured.image, scale: captured.scale)
+        } catch {
+            Log.capture.error("Text recognition failed: \(error.localizedDescription, privacy: .public)")
+            text = ""
+        }
+        guard !text.isEmpty else {
+            Log.capture.info("Text capture: no text found")
+            NSSound.beep()
+            Toast.show("No text found", below: statusItem)
+            return
+        }
+        Log.capture.info("Text capture: copied \(text.count, privacy: .public) characters")
+        Toast.show(Clipboard.copyText(text) ? "Text copied" : "Couldn't copy the text", below: statusItem)
+    }
+
     /// The single entry for every capture mode. `stage` returns the captured
     /// image, or `nil` when the user cancelled.
     private func run(_ stage: @MainActor () async throws -> CapturedImage?) async {
+        await run(stage: stage, then: { [weak self] captured in await self?.finish(captured) })
+    }
+
+    private func run(
+        stage: @MainActor () async throws -> CapturedImage?,
+        then finish: @MainActor (CapturedImage) async -> Void
+    ) async {
         guard !isCapturing else {
             Log.capture.info("Capture ignored: one is already in progress")
             return
@@ -290,11 +327,14 @@ final class CaptureCoordinator {
     /// the saved PNG with it, and writes the Companion file.
     private func edit(_ captured: CapturedImage, saved: SavedOriginal?, annotations: [Annotation] = [], crop: CGRect? = nil) async {
         let editor = EditorController(captured: captured, annotations: annotations, crop: crop)
-        guard case .finished(let rendered, let annotations, let crop) = await editor.run() else { return }
+        editor.showMessage = { [statusItem] message in Toast.show(message, below: statusItem) }
+        guard case .finished(let rendered, let annotations, let crop, let text) = await editor.run() else { return }
         let library = library
         do {
             let pngData = try await Self.encodeRendered(rendered, annotations: annotations, crop: crop, original: saved, library: library)
-            if Clipboard.copyImage(pngData: pngData) {
+            if let text {
+                Toast.show(Clipboard.copyText(text) ? "Text copied" : "Saved, not copied", below: statusItem)
+            } else if Clipboard.copyImage(pngData: pngData) {
                 Toast.show("Copied", below: statusItem)
             } else {
                 Toast.show("Saved, not copied", below: statusItem)

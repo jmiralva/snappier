@@ -4,6 +4,8 @@ import Foundation
 /// History actions that have a key. Keep (`K`) arrives with Auto-delete.
 public enum HistoryAction: String, CaseIterable, Codable, Sendable {
     case edit, copy, trash, toggleSelection, selectAll, trashSelected, paste
+    /// Focuses the search field.
+    case find
 }
 
 extension Keymap where Action == HistoryAction {
@@ -16,6 +18,7 @@ extension Keymap where Action == HistoryAction {
         .selectAll: KeyCombo("a", .command),
         .trashSelected: KeyCombo("d", .command),
         .paste: KeyCombo("v", .command),
+        .find: KeyCombo("f", .command),
     ])
 }
 

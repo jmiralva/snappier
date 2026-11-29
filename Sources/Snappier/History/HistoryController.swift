@@ -9,23 +9,28 @@ import SnappierCore
 /// user didn't start Snappier directly). It closes on Esc, on a click
 /// anywhere else, and when another app comes forward.
 @MainActor
-final class HistoryController: NSObject, HistoryGridDelegate {
+final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDelegate {
     struct Actions {
         var captureArea: @MainActor () -> Void
         var captureWindow: @MainActor () -> Void
         var captureFullScreen: @MainActor () -> Void
+        var captureText: @MainActor () -> Void
         var edit: @MainActor (URL) -> Void
         var pasteImage: @MainActor () -> Void
     }
 
     private static let width: CGFloat = 372
     private static let maxGridHeight: CGFloat = 470
-    private static let topBarHeight: CGFloat = 46
+    private static let topBarHeight: CGFloat = 58
+    private static let searchHeight: CGFloat = 36
     private static let footerHeight: CGFloat = 34
 
     private let library: Library
     private let statusItem: NSStatusItem
     private let actions: Actions
+    private let indexer: TextIndexer
+    private var allItems: [CaptureItem] = []
+    private let searchField = NSSearchField()
     private lazy var watcher = LibraryWatcher(folder: library.folder) { [weak self] in self?.reload() }
 
     private var panel: HistoryPanel?
@@ -36,12 +41,14 @@ final class HistoryController: NSObject, HistoryGridDelegate {
     private var activationObserver: NSObjectProtocol?
     private var dayChangeObserver: NSObjectProtocol?
 
-    init(library: Library, statusItem: NSStatusItem, actions: Actions) {
+    init(library: Library, statusItem: NSStatusItem, indexer: TextIndexer, actions: Actions) {
         self.library = library
         self.statusItem = statusItem
+        self.indexer = indexer
         self.actions = actions
         super.init()
         grid.delegate = self
+        indexer.onProgress = { [weak self] in self?.indexDidProgress() }
     }
 
     var isOpen: Bool { panel?.isVisible == true }
@@ -54,6 +61,7 @@ final class HistoryController: NSObject, HistoryGridDelegate {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         try? library.ensureFolderExists()
+        searchField.stringValue = ""
         reload()
         position(panel)
         panel.orderFrontRegardless()
@@ -77,14 +85,74 @@ final class HistoryController: NSObject, HistoryGridDelegate {
 
     /// Lists the Library again and resizes the panel to fit.
     func reload() {
-        let items = library.items()
-        grid.setItems(items)
-        countLabel.stringValue = items.count == 1 ? "1 capture" : "\(items.count) captures"
+        allItems = library.items()
+        indexer.update(with: allItems)
+        applyFilter()
+    }
+
+    private var query: String {
+        searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Shows every Capture, or those whose text matches the search.
+    private func applyFilter() {
+        let query = self.query
+        let shown = query.isEmpty ? allItems : indexer.search(query, in: allItems)
+        grid.emptyMessage = query.isEmpty
+            ? ("No captures yet", "Screenshots you take show up here.")
+            : ("No matches", indexer.pendingCount > 0 ? "Still reading text in \(indexer.pendingCount) screenshot(s)…" : "No screenshot contains \u{201C}\(query)\u{201D}.")
+        grid.setItems(shown)
+        updateCountLabel(shown: shown.count)
         guard let panel else { return }
         let wasVisible = panel.isVisible
         layoutContent(in: panel)
         if wasVisible { position(panel) }
         grid.refreshHoverFromMouse()
+    }
+
+    private func updateCountLabel(shown: Int) {
+        let total = allItems.count
+        var text = query.isEmpty
+            ? (total == 1 ? "1 capture" : "\(total) captures")
+            : "\(shown) of \(total)"
+        if indexer.pendingCount > 0 { text += " · reading text…" }
+        countLabel.stringValue = text
+        countLabel.sizeToFit()
+    }
+
+    private func indexDidProgress() {
+        guard isOpen else { return }
+        if query.isEmpty {
+            updateCountLabel(shown: allItems.count)
+        } else {
+            applyFilter()
+        }
+    }
+
+    // MARK: Search field
+
+    func controlTextDidChange(_ obj: Notification) {
+        applyFilter()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.cancelOperation(_:)):
+            // Esc clears the search, then closes.
+            if searchField.stringValue.isEmpty {
+                close()
+            } else {
+                searchField.stringValue = ""
+                applyFilter()
+            }
+            return true
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)):
+            // Back to the grid, where the History keys work.
+            panel?.makeFirstResponder(grid)
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: Building the panel
@@ -113,12 +181,20 @@ final class HistoryController: NSObject, HistoryGridDelegate {
             captureButton("Area", symbol: "rectangle.dashed", action: #selector(captureArea)),
             captureButton("Window", symbol: "macwindow", action: #selector(captureWindow)),
             captureButton("Full screen", symbol: "display", action: #selector(captureFullScreen)),
+            captureButton("Text", symbol: "text.viewfinder", action: #selector(captureText)),
         ])
         buttons.orientation = .horizontal
         buttons.distribution = .fillEqually
         buttons.spacing = 8
         buttons.identifier = NSUserInterfaceItemIdentifier("buttons")
         background.addSubview(buttons)
+
+        searchField.placeholderString = KeymapStore.history.combo(for: .find).map { "Search text in captures (\($0.displayString))" } ?? "Search text in captures"
+        searchField.delegate = self
+        searchField.sendsSearchStringImmediately = true
+        searchField.controlSize = .regular
+        searchField.focusRingType = .none
+        background.addSubview(searchField)
 
         let topDivider = divider(id: "topDivider")
         background.addSubview(topDivider)
@@ -155,11 +231,13 @@ final class HistoryController: NSObject, HistoryGridDelegate {
     }
 
     private func captureButton(_ title: String, symbol: String, action: Selector) -> NSButton {
-        let button = NSButton(title: title, image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(), target: self, action: action)
-        button.imagePosition = .imageLeading
-        button.bezelStyle = .push
-        button.controlSize = .regular
-        button.font = .systemFont(ofSize: 12)
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 16, weight: .regular)) ?? NSImage()
+        let button = HoverButton(title: title, image: image, target: self, action: action)
+        button.imagePosition = .imageAbove
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 11)
+        button.contentTintColor = .labelColor
         return button
     }
 
@@ -176,7 +254,7 @@ final class HistoryController: NSObject, HistoryGridDelegate {
         let width = Self.width
         grid.frame.size.width = width
         let gridHeight = min(Self.maxGridHeight, max(150, grid.contentHeight))
-        let height = Self.topBarHeight + 1 + gridHeight + 1 + Self.footerHeight
+        let height = Self.topBarHeight + Self.searchHeight + 1 + gridHeight + 1 + Self.footerHeight
         var frame = panel.frame
         frame.origin.y += frame.height - height
         frame.size = NSSize(width: width, height: height)
@@ -186,7 +264,9 @@ final class HistoryController: NSObject, HistoryGridDelegate {
         // AppKit's origin is bottom-left; lay out from the top down.
         var y = height
         y -= Self.topBarHeight
-        view("buttons")?.frame = NSRect(x: 12, y: y + 9, width: width - 24, height: 28)
+        view("buttons")?.frame = NSRect(x: 10, y: y + 6, width: width - 20, height: 46)
+        y -= Self.searchHeight
+        searchField.frame = NSRect(x: 12, y: y + 8, width: width - 24, height: 24)
         y -= 1
         view("topDivider")?.frame = NSRect(x: 0, y: y, width: width, height: 1)
         y -= gridHeight
@@ -251,6 +331,7 @@ final class HistoryController: NSObject, HistoryGridDelegate {
     @objc private func captureArea() { closeThen(actions.captureArea) }
     @objc private func captureWindow() { closeThen(actions.captureWindow) }
     @objc private func captureFullScreen() { closeThen(actions.captureFullScreen) }
+    @objc private func captureText() { closeThen(actions.captureText) }
 
     /// Closes first so History isn't in the Capture or under the Editor.
     private func closeThen(_ action: @escaping @MainActor () -> Void) {
@@ -275,7 +356,7 @@ final class HistoryController: NSObject, HistoryGridDelegate {
             }
         }
         if copied {
-            grid.flashCopied(url)
+            grid.flash("Copied", on: url)
             Log.history.info("Copied \(url.lastPathComponent, privacy: .public)")
         } else {
             Log.history.error("Could not copy \(url.lastPathComponent, privacy: .public)")
@@ -309,6 +390,25 @@ final class HistoryController: NSObject, HistoryGridDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
+    func historyGrid(_ grid: HistoryGridView, copyText url: URL) {
+        grid.flash("Reading text…", on: url)
+        Task {
+            let text = await indexer.text(for: url) ?? ""
+            if text.isEmpty {
+                grid.flash("No text found", on: url)
+            } else if Clipboard.copyText(text) {
+                grid.flash("Text copied", on: url)
+                Log.history.info("Copied \(text.count, privacy: .public) characters of text from \(url.lastPathComponent, privacy: .public)")
+            } else {
+                NSSound.beep()
+            }
+        }
+    }
+
+    func historyGridFind(_ grid: HistoryGridView) {
+        panel?.makeFirstResponder(searchField)
+    }
+
     func historyGridPaste(_ grid: HistoryGridView) {
         // Nothing to paste: stay open rather than close for nothing.
         guard Clipboard.hasImage else {
@@ -330,6 +430,11 @@ final class HistoryController: NSObject, HistoryGridDelegate {
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
+    func debugSearch(_ text: String) {
+        searchField.stringValue = text
+        applyFilter()
+    }
+
     func logDebugState() {
         Log.history.info("History state: open=\(self.isOpen, privacy: .public) items=\(self.grid.items.count, privacy: .public) hovered=\(self.grid.hovered?.lastPathComponent ?? "none", privacy: .public) selected=\(self.grid.selection.urls.count, privacy: .public) frame=\(NSStringFromRect(self.panel?.frame ?? .zero), privacy: .public) key=\(self.panel?.isKeyWindow ?? false, privacy: .public) first=\(self.items.map(\.url.lastPathComponent).prefix(3).joined(separator: " | "), privacy: .public)")
     }
@@ -345,6 +450,28 @@ final class HistoryController: NSObject, HistoryGridDelegate {
         if let pick, let item = menu.items.first(where: { $0.title == pick }), let index = menu.items.firstIndex(of: item) {
             menu.performActionForItem(at: index)
         }
+    }
+}
+
+/// A borderless button that shows a soft background while hovered.
+final class HoverButton: NSButton {
+    private var hovering = false { didSet { needsDisplay = true } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hovering || isHighlighted {
+            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.14 : 0.08).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1), xRadius: 7, yRadius: 7).fill()
+        }
+        super.draw(dirtyRect)
     }
 }
 

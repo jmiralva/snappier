@@ -28,8 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let coordinator = self?.captureCoordinator else { return }
             Task { await coordinator.captureWindow() }
         }
+        let onCaptureText: @MainActor () -> Void = { [weak self] in
+            guard let coordinator = self?.captureCoordinator else { return }
+            Task { await coordinator.captureText() }
+        }
         let statusItemController = StatusItemController()
-        Shortcuts.install(onCaptureArea: onCaptureArea, onCaptureWindow: onCaptureWindow)
+        Shortcuts.install(onCaptureArea: onCaptureArea, onCaptureWindow: onCaptureWindow, onCaptureText: onCaptureText)
         self.statusItemController = statusItemController
         let library = Library()
         captureCoordinator = CaptureCoordinator(
@@ -37,13 +41,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             capturer: capturer,
             statusItem: statusItemController.statusItem
         )
+        let textIndexer = TextIndexer()
         let historyController = HistoryController(
             library: library,
             statusItem: statusItemController.statusItem,
+            indexer: textIndexer,
             actions: .init(
                 captureArea: onCaptureArea,
                 captureWindow: onCaptureWindow,
                 captureFullScreen: onCaptureFullScreen,
+                captureText: onCaptureText,
                 edit: { [weak self] url in
                     guard let coordinator = self?.captureCoordinator else { return }
                     Task { await coordinator.editExisting(url) }
@@ -57,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.historyController = historyController
         statusItemController.onClick = { [weak historyController] in historyController?.toggle() }
         Self.removeOrphanedCompanionFiles(in: library)
+        // Catch up on text from Captures made while Snappier wasn't running.
+        textIndexer.update(with: library.items())
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(screenParametersDidChange),
@@ -67,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "captureArea": { _ in onCaptureArea() },
             "captureWindow": { _ in onCaptureWindow() },
             "captureFullScreen": { _ in onCaptureFullScreen() },
+            "captureText": { _ in onCaptureText() },
+            "historySearch": { [weak historyController] info in historyController?.debugSearch(info["text"] ?? "") },
             "edit": { [weak self] info in
                 guard let path = info["path"], let coordinator = self?.captureCoordinator else { return }
                 Task { await coordinator.editExisting(URL(fileURLWithPath: path)) }
