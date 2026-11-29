@@ -97,14 +97,14 @@ public enum AnnotationRenderer {
             }
             ctx.strokePath()
         case .text(let origin, let string):
-            drawText(string, at: origin, color: annotation.color, size: annotation.width.textPoints * scale, in: ctx)
+            drawText(string, at: origin, color: annotation.color, size: annotation.textSize(scale: scale), in: ctx)
         case .highlight(let rect):
             // Multiply, like a marker pen: text under it stays dark and readable.
             ctx.setBlendMode(.multiply)
             ctx.setFillColor(annotation.color.cgColor(alpha: annotation.color == .black ? 0.35 : 0.55))
             ctx.fill(rect.standardized)
         case .marker(let center):
-            drawMarker(number: markerNumber, at: center, color: annotation.color, radius: annotation.width.markerRadiusPoints * scale, in: ctx)
+            drawMarker(number: markerNumber, at: center, color: annotation.color, radius: annotation.markerRadius(scale: scale), in: ctx)
         case .blur(let rect):
             if let original { pixelate(original, in: rect.standardized, scale: scale, ctx: ctx) }
         }

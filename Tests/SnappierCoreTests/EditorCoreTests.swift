@@ -79,9 +79,9 @@ private func rect(_ r: CGRect, color: AnnotationColor = .red, width: StrokeWidth
 
 @Test func cornerDragKeepsTheOppositeCornerFixed() {
     let a = rect(CGRect(x: 10, y: 10, width: 20, height: 20))
-    let moved = AnnotationGeometry.moving(.bottomRight, of: a, to: CGPoint(x: 50, y: 60))
+    let moved = AnnotationGeometry.moving(.bottomRight, of: a, to: CGPoint(x: 50, y: 60), scale: 1)
     #expect(moved.shape == .rectangle(CGRect(x: 10, y: 10, width: 40, height: 50)))
-    let flipped = AnnotationGeometry.moving(.bottomRight, of: a, to: CGPoint(x: 0, y: 0))
+    let flipped = AnnotationGeometry.moving(.bottomRight, of: a, to: CGPoint(x: 0, y: 0), scale: 1)
     #expect(flipped.shape == .rectangle(CGRect(x: 0, y: 0, width: 10, height: 10)))
 }
 

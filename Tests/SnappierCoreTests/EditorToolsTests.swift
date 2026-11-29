@@ -25,9 +25,9 @@ private func marker(_ x: CGFloat) -> Annotation {
 
 @Test func highlightAndBlurResizeLikeRectangles() {
     let h = Annotation(shape: .highlight(CGRect(x: 10, y: 10, width: 20, height: 20)), color: .yellow, width: .thin)
-    let moved = AnnotationGeometry.moving(.topLeft, of: h, to: CGPoint(x: 0, y: 5))
+    let moved = AnnotationGeometry.moving(.topLeft, of: h, to: CGPoint(x: 0, y: 5), scale: 1)
     #expect(moved.shape == .highlight(CGRect(x: 0, y: 5, width: 30, height: 25)))
-    #expect(AnnotationGeometry.handles(of: h).count == 4)
+    #expect(AnnotationGeometry.handles(of: h, scale: 1).count == 4)
     let blur = Annotation(shape: .blur(CGRect(x: 0, y: 0, width: 40, height: 40)), color: .red, width: .thin)
     #expect(AnnotationGeometry.hitTest(blur, at: CGPoint(x: 20, y: 20), tolerance: 0, scale: 1))
 }

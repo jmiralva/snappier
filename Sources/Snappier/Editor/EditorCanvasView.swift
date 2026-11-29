@@ -27,7 +27,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         didSet {
             guard tool != oldValue else { return }
             endTextEditing()
-            if tool != .select { selectedID = nil }
+            if !tool.canSelect { selectedID = nil }
             needsDisplay = true
             window?.invalidateCursorRects(for: self)
             delegate?.canvasStateDidChange(self)
@@ -186,7 +186,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func drawSelection() {
-        guard tool == .select, let id = selectedID, let annotation = document.annotation(withID: id) else { return }
+        guard tool.canSelect, let id = selectedID, let annotation = document.annotation(withID: id) else { return }
         let pixelBounds = AnnotationGeometry.bounds(of: annotation, scale: scale)
         let topLeft = viewPoint(from: pixelBounds.origin)
         let box = NSRect(origin: topLeft, size: NSSize(width: pixelBounds.width * zoom, height: pixelBounds.height * zoom))
@@ -197,7 +197,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         Theme.accent.setStroke()
         path.stroke()
 
-        for (_, point) in AnnotationGeometry.handles(of: annotation) {
+        for (_, point) in AnnotationGeometry.handles(of: annotation, scale: scale) {
             let center = viewPoint(from: point)
             let handle = NSBezierPath(ovalIn: NSRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
             NSColor.white.setFill()
@@ -209,10 +209,56 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     }
 
     override func resetCursorRects() {
+        addCursorRect(bounds, cursor: toolCursor)
+    }
+
+    private var toolCursor: NSCursor {
         switch tool {
-        case .select: addCursorRect(bounds, cursor: .arrow)
-        case .text: addCursorRect(bounds, cursor: .iBeam)
-        default: addCursorRect(bounds, cursor: .crosshair)
+        case .select: .arrow
+        case .text: .iBeam
+        default: .crosshair
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    /// Over a handle of the selected Annotation the pointer becomes a resize
+    /// pointer, and over any Annotation an open hand, so it's clear what a
+    /// click there will do.
+    override func mouseMoved(with event: NSEvent) {
+        guard drag == nil, !isEditingText, tool.canSelect else { return }
+        let point = pixel(from: convert(event.locationInWindow, from: nil))
+        if selectedHandle(at: point) != nil {
+            NSCursor.frameResize(position: .bottomRight, directions: .all).set()
+        } else if grabbableAnnotation(at: point) != nil {
+            NSCursor.openHand.set()
+        } else {
+            toolCursor.set()
+        }
+    }
+
+    private func selectedHandle(at point: CGPoint) -> AnnotationGeometry.Handle? {
+        guard let id = selectedID, let selected = document.annotation(withID: id) else { return nil }
+        return AnnotationGeometry.handle(of: selected, at: point, tolerance: 7 / zoom, scale: scale)
+    }
+
+    /// The Annotation a click at `point` picks up. With a drawing tool,
+    /// highlights and Blurs are only picked up by their edges, so you can
+    /// still start drawing inside them.
+    private func grabbableAnnotation(at point: CGPoint) -> Annotation? {
+        document.annotations.last { annotation in
+            guard AnnotationGeometry.hitTest(annotation, at: point, tolerance: tolerance, scale: scale) else { return false }
+            guard tool != .select else { return true }
+            switch annotation.shape {
+            case .highlight(let r), .blur(let r):
+                return AnnotationGeometry.isNearEdge(of: r, point: point, reach: tolerance + 3 / zoom)
+            default:
+                return true
+            }
         }
     }
 
@@ -234,22 +280,29 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         }
 
         switch tool {
-        case .select:
+        case .select, .rectangle, .arrow, .pen, .highlighter, .blur, .marker:
+            // Any of these tools can pick up what's already drawn: a handle of
+            // the selected Annotation resizes it, and an Annotation moves.
             if let id = selectedID, let selected = document.annotation(withID: id),
-               let handle = AnnotationGeometry.handle(of: selected, at: point, tolerance: 7 / zoom) {
+               let handle = selectedHandle(at: point) {
                 drag = .resizing(original: selected, handle: handle)
                 return
             }
-            if let hit = AnnotationGeometry.topmost(in: document.annotations, at: point, tolerance: tolerance, scale: scale) {
+            if let hit = grabbableAnnotation(at: point) {
                 selectedID = hit.id
                 if event.clickCount == 2, case .text = hit.shape {
                     beginTextEditing(hit)
                     return
                 }
                 drag = .moving(original: hit, start: point)
-            } else {
-                selectedID = nil
+                NSCursor.closedHand.set()
+                return
             }
+            selectedID = nil
+            guard tool != .select else { return }
+            drag = .drawing(start: point)
+            draft = makeShape(from: point, to: point, previous: nil)
+            needsDisplay = true
         case .text:
             if let hit = document.annotations.last(where: {
                 if case .text = $0.shape { return AnnotationGeometry.hitTest($0, at: point, tolerance: tolerance, scale: scale) }
@@ -262,10 +315,6 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
                 let origin = CGPoint(x: point.x, y: point.y - size * 0.6)
                 beginTextEditing(Annotation(shape: .text(origin: origin, string: ""), color: color, width: width), isNew: true)
             }
-        case .rectangle, .arrow, .pen, .highlighter, .blur, .marker:
-            drag = .drawing(start: point)
-            draft = makeShape(from: point, to: point, previous: nil)
-            needsDisplay = true
         case .crop:
             let before = document.crop
             if let crop = before {
@@ -298,7 +347,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             replaceLive(moved)
             delegate?.canvas(self, isDrawingAt: viewPoint)
         case .resizing(let original, let handle):
-            replaceLive(AnnotationGeometry.moving(handle, of: original, to: point))
+            replaceLive(AnnotationGeometry.moving(handle, of: original, to: point, scale: scale))
             delegate?.canvas(self, isDrawingAt: viewPoint)
         case .cropNew(let start, _):
             document.replaceCropWithoutHistory(clampedToImage(CGRect(corner: start, corner: point)))
@@ -333,7 +382,10 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         }
         switch drag {
         case .drawing:
-            if let draft, !draft.isDegenerate { document.add(draft) }
+            if let draft, !draft.isDegenerate {
+                document.add(draft)
+                selectedID = draft.id
+            }
         case .moving(let original, _), .resizing(let original, _):
             // The live edits bypassed undo; record the whole move as one step.
             guard let current = document.annotation(withID: original.id), current != original else { return }
@@ -477,11 +529,13 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     private func restyleSelectionOrText() {
         if var text = editingText {
             text.color = color
+            if text.width != width { text.sizeScale = nil }
             text.width = width
             editingText = text
             updateTextViewStyle()
-        } else if tool == .select, let id = selectedID, var selected = document.annotation(withID: id) {
+        } else if tool.canSelect, let id = selectedID, var selected = document.annotation(withID: id) {
             selected.color = color
+            if selected.width != width { selected.sizeScale = nil }
             selected.width = width
             document.update(selected)
         }
@@ -521,7 +575,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     /// the text view only supplies the caret and selection.
     private func updateTextViewStyle() {
         guard let textView, let editingText, case .text(let origin, let string) = editingText.shape else { return }
-        let pointSize = editingText.width.textPoints * scale * zoom
+        let pointSize = editingText.textSize(scale: scale) * zoom
         let font = AnnotationRenderer.font(size: pointSize) as NSFont
         let paragraph = NSMutableParagraphStyle()
         let lineHeight = (font.ascender - font.descender + font.leading).rounded(.up)
@@ -537,7 +591,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             range: NSRange(location: 0, length: (string as NSString).length)
         )
         textView.selectedTextAttributes = [.backgroundColor: Theme.accent.withAlphaComponent(0.3)]
-        let bounds = AnnotationRenderer.textBounds(string.isEmpty ? " " : string, at: origin, size: editingText.width.textPoints * scale)
+        let bounds = AnnotationRenderer.textBounds(string.isEmpty ? " " : string, at: origin, size: editingText.textSize(scale: scale))
         let topLeft = viewPoint(from: origin)
         textView.frame = NSRect(
             x: topLeft.x,

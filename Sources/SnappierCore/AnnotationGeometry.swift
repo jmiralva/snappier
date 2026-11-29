@@ -15,11 +15,11 @@ public enum AnnotationGeometry {
         case .pen(let points):
             return boundingBox(points).insetBy(dx: -half, dy: -half)
         case .text(let origin, let string):
-            return AnnotationRenderer.textBounds(string, at: origin, size: annotation.width.textPoints * scale)
+            return AnnotationRenderer.textBounds(string, at: origin, size: annotation.textSize(scale: scale))
         case .highlight(let rect), .blur(let rect):
             return rect.standardized
         case .marker(let center):
-            let r = annotation.width.markerRadiusPoints * scale
+            let r = annotation.markerRadius(scale: scale)
             return CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
         }
     }
@@ -57,8 +57,16 @@ public enum AnnotationGeometry {
         case .text, .highlight, .blur:
             return bounds(of: annotation, scale: scale).insetBy(dx: -tolerance, dy: -tolerance).contains(point)
         case .marker(let center):
-            return hypot(point.x - center.x, point.y - center.y) <= annotation.width.markerRadiusPoints * scale + tolerance
+            return hypot(point.x - center.x, point.y - center.y) <= annotation.markerRadius(scale: scale) + tolerance
         }
+    }
+
+    /// True if `point` is within `reach` of the outline of `rect`.
+    public static func isNearEdge(of rect: CGRect, point: CGPoint, reach: CGFloat) -> Bool {
+        let r = rect.standardized
+        let outer = r.insetBy(dx: -reach, dy: -reach)
+        let inner = r.insetBy(dx: reach, dy: reach)
+        return outer.contains(point) && (inner.isNull || inner.isEmpty || !inner.contains(point))
     }
 
     /// The topmost Annotation under `point`, if any.
@@ -82,24 +90,56 @@ public enum AnnotationGeometry {
         case arrowStart, arrowEnd
     }
 
-    /// The handles an Annotation offers and where they sit. Pen strokes and
-    /// text only move.
-    public static func handles(of annotation: Annotation) -> [(Handle, CGPoint)] {
+    /// The handles an Annotation offers and where they sit. Rectangles,
+    /// highlights, and Blurs resize from their corners and arrows from their
+    /// ends. Pen strokes, text, and Markers resize from the corners of their
+    /// bounds.
+    public static func handles(of annotation: Annotation, scale: CGFloat) -> [(Handle, CGPoint)] {
         switch annotation.shape {
         case .rectangle(let r), .highlight(let r), .blur(let r):
-            [(.topLeft, CGPoint(x: r.minX, y: r.minY)), (.topRight, CGPoint(x: r.maxX, y: r.minY)),
-             (.bottomLeft, CGPoint(x: r.minX, y: r.maxY)), (.bottomRight, CGPoint(x: r.maxX, y: r.maxY))]
+            corners(of: r)
         case .arrow(let from, let to):
             [(.arrowStart, from), (.arrowEnd, to)]
         case .pen, .text, .marker:
-            []
+            corners(of: bounds(of: annotation, scale: scale))
+        }
+    }
+
+    static func corners(of r: CGRect) -> [(Handle, CGPoint)] {
+        [Handle.topLeft, .topRight, .bottomLeft, .bottomRight].map { ($0, corner($0, of: r)) }
+    }
+
+    /// Where a corner handle sits on `r`. Arrow handles sit at the origin.
+    static func corner(_ handle: Handle, of r: CGRect) -> CGPoint {
+        switch handle {
+        case .topLeft: CGPoint(x: r.minX, y: r.minY)
+        case .topRight: CGPoint(x: r.maxX, y: r.minY)
+        case .bottomLeft: CGPoint(x: r.minX, y: r.maxY)
+        case .bottomRight: CGPoint(x: r.maxX, y: r.maxY)
+        case .arrowStart, .arrowEnd: r.origin
+        }
+    }
+
+    static func opposite(_ handle: Handle) -> Handle {
+        switch handle {
+        case .topLeft: .bottomRight
+        case .topRight: .bottomLeft
+        case .bottomLeft: .topRight
+        case .bottomRight: .topLeft
+        case .arrowStart: .arrowEnd
+        case .arrowEnd: .arrowStart
         }
     }
 
     /// The handle within `tolerance` of `point`, if any.
-    public static func handle(of annotation: Annotation, at point: CGPoint, tolerance: CGFloat) -> Handle? {
-        handles(of: annotation).first { hypot($0.1.x - point.x, $0.1.y - point.y) <= tolerance }?.0
+    public static func handle(of annotation: Annotation, at point: CGPoint, tolerance: CGFloat, scale: CGFloat) -> Handle? {
+        handles(of: annotation, scale: scale).first { hypot($0.1.x - point.x, $0.1.y - point.y) <= tolerance }?.0
     }
+
+    /// The smallest a resized pen stroke gets, in pixels, and the range a
+    /// text or Marker can be scaled to.
+    static let minimumStrokeExtent: CGFloat = 8
+    static let sizeScaleRange: ClosedRange<CGFloat> = 0.25...8
 
     /// `rect` with one corner moved to `point`, the opposite corner fixed.
     public static func movingCorner(_ handle: Handle, of r: CGRect, to point: CGPoint) -> CGRect {
@@ -112,9 +152,10 @@ public enum AnnotationGeometry {
         }
     }
 
-    /// `annotation` with `handle` moved to `point`. A rectangle corner drag
-    /// keeps the opposite corner fixed, and may flip past it.
-    public static func moving(_ handle: Handle, of annotation: Annotation, to point: CGPoint) -> Annotation {
+    /// `annotation` with `handle` moved to `point`. A corner drag keeps the
+    /// opposite corner fixed. Rectangles and pen strokes stretch and may flip
+    /// past it; text and Markers scale evenly.
+    public static func moving(_ handle: Handle, of annotation: Annotation, to point: CGPoint, scale: CGFloat) -> Annotation {
         var copy = annotation
         if let r = annotation.rect {
             return annotation.withRect(movingCorner(handle, of: r, to: point))
@@ -124,6 +165,41 @@ public enum AnnotationGeometry {
             copy.shape = .arrow(from: point, to: to)
         case (.arrow(let from, _), .arrowEnd):
             copy.shape = .arrow(from: from, to: point)
+        case (.pen(let points), .topLeft), (.pen(let points), .topRight),
+             (.pen(let points), .bottomLeft), (.pen(let points), .bottomRight):
+            // Stretch the stroke about the opposite corner. Dragging past it
+            // mirrors the stroke, like a rectangle flips.
+            let box = bounds(of: annotation, scale: scale)
+            let anchor = corner(opposite(handle), of: box)
+            let dragged = corner(handle, of: box)
+            func factor(_ to: CGFloat, _ from: CGFloat, _ extent: CGFloat) -> CGFloat {
+                guard abs(from) > 0.001 else { return 1 }
+                var f = to / from
+                if abs(f * extent) < minimumStrokeExtent { f = (f < 0 ? -1 : 1) * minimumStrokeExtent / extent }
+                return f
+            }
+            let sx = factor(point.x - anchor.x, dragged.x - anchor.x, box.width)
+            let sy = factor(point.y - anchor.y, dragged.y - anchor.y, box.height)
+            copy.shape = .pen(points.map {
+                CGPoint(x: anchor.x + ($0.x - anchor.x) * sx, y: anchor.y + ($0.y - anchor.y) * sy)
+            })
+        case (.text, _), (.marker, _):
+            // Scale evenly about the opposite corner, by how far along the
+            // diagonal the handle was dragged.
+            guard handle != .arrowStart, handle != .arrowEnd else { break }
+            let box = bounds(of: annotation, scale: scale)
+            let anchor = corner(opposite(handle), of: box)
+            let dragged = corner(handle, of: box)
+            let diagonal = CGVector(dx: dragged.x - anchor.x, dy: dragged.y - anchor.y)
+            let lengthSquared = diagonal.dx * diagonal.dx + diagonal.dy * diagonal.dy
+            guard lengthSquared > 0 else { break }
+            let along = ((point.x - anchor.x) * diagonal.dx + (point.y - anchor.y) * diagonal.dy) / lengthSquared
+            let current = annotation.sizeScale ?? 1
+            let next = min(max(current * along, sizeScaleRange.lowerBound), sizeScaleRange.upperBound)
+            copy.sizeScale = abs(next - 1) < 0.001 ? nil : next
+            // Keep the opposite corner where it was.
+            let resized = corner(opposite(handle), of: bounds(of: copy, scale: scale))
+            copy = copy.offset(by: CGVector(dx: anchor.x - resized.x, dy: anchor.y - resized.y))
         default:
             break
         }

@@ -5,6 +5,10 @@ import SnappierCore
 enum EditorTool: CaseIterable {
     case select, rectangle, arrow, pen, text, highlighter, marker, blur, crop
 
+    /// Tools that can select, move, and resize Annotations already drawn.
+    /// Text clicks edit text instead, and Crop works on the Crop.
+    var canSelect: Bool { self != .text && self != .crop }
+
     var action: EditorAction {
         switch self {
         case .select: .toolSelect

@@ -49,6 +49,7 @@ final class DebugBridge {
         case "key": key(info)
         case "type": type(info)
         case "windows": logWindows()
+        case "snapshot": snapshot(info)
         default: Log.app.error("Unknown debug command \(command, privacy: .public)")
         }
     }
@@ -167,6 +168,22 @@ final class DebugBridge {
         for character in info["text"] ?? "" {
             let s = String(character)
             key(["chars": s == "\n" ? "\r" : s, "keyCode": s == "\n" ? "36" : "0"])
+        }
+    }
+
+    /// Draws the key window's content into a PNG at `path`, even when the
+    /// window is covered or on another Space.
+    private func snapshot(_ info: [String: String]) {
+        guard let path = info["path"], let view = targetWindow?.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            return Log.app.error("Nothing to snapshot")
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        do {
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            Log.app.info("Snapshot written to \(path, privacy: .public)")
+        } catch {
+            Log.app.error("Snapshot failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

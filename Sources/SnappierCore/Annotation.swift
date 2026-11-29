@@ -90,6 +90,9 @@ public struct Annotation: Codable, Equatable, Identifiable, Sendable {
     public var shape: Shape
     public var color: AnnotationColor
     public var width: StrokeWidth
+    /// How much bigger or smaller than its stroke width's size a text or
+    /// Marker was resized to. nil means 1. Picking a new width resets it.
+    public var sizeScale: CGFloat?
 
     public init(id: UUID = UUID(), shape: Shape, color: AnnotationColor, width: StrokeWidth) {
         self.id = id
@@ -120,6 +123,12 @@ public struct Annotation: Codable, Equatable, Identifiable, Sendable {
         }
         return copy
     }
+
+    /// The font size of a text Annotation, in image pixels.
+    public func textSize(scale: CGFloat) -> CGFloat { width.textPoints * scale * (sizeScale ?? 1) }
+
+    /// The radius of a Marker, in image pixels.
+    public func markerRadius(scale: CGFloat) -> CGFloat { width.markerRadiusPoints * scale * (sizeScale ?? 1) }
 
     public var isMarker: Bool {
         if case .marker = shape { return true }
