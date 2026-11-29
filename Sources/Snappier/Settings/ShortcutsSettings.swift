@@ -285,7 +285,7 @@ struct ShortcutsSettingsView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .frame(height: 470)
+            .frame(maxHeight: .infinity)
             HStack {
                 Text("Esc always cancels or closes and can't be changed.")
                     .font(.caption)

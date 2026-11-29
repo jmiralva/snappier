@@ -47,11 +47,23 @@ final class SettingsController: NSObject, NSWindowDelegate {
         panel?.makeFirstResponder(nil)
     }
 
-    /// Resizes the window to its content, keeping the top edge in place.
+    /// Sets the height for the current tab, keeping the width the person
+    /// chose and the top edge in place. General fits its content; Shortcuts
+    /// is a long list, so it starts at a comfortable height and scrolls.
     private func fitToContent() {
-        guard let panel, let hosting = panel.contentViewController as? NSHostingController<SettingsView> else { return }
-        let size = hosting.sizeThatFits(in: NSSize(width: SettingsView.width, height: 10_000))
-        guard size.height > 0, size != panel.contentLayoutRect.size else { return }
+        guard let panel else { return }
+        let width = max(panel.contentLayoutRect.width, SettingsView.minWidth)
+        let height: CGFloat
+        switch model.tab {
+        case .general:
+            let measure = NSHostingController(rootView: GeneralSettingsView(model: model).frame(width: width - 2 * SettingsView.padding))
+            height = measure.sizeThatFits(in: NSSize(width: width, height: 10_000)).height + SettingsView.chromeHeight
+        case .shortcuts:
+            height = SettingsView.shortcutsHeight
+        }
+        let visible = panel.screen?.visibleFrame.height ?? 900
+        let size = NSSize(width: width, height: min(max(height, SettingsView.minHeight), visible - 40))
+        guard size != panel.contentLayoutRect.size else { return }
         let top = panel.frame.maxY
         panel.setContentSize(size)
         panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: top))
@@ -90,6 +102,9 @@ final class SettingsController: NSObject, NSWindowDelegate {
         if let value = info["autoDelete"] { model.setAutoDelete(value == "1") }
         if let days = info["days"].flatMap(Int.init) { model.setAutoDeleteDays(days) }
         fitToContent()
+        if let w = info["w"].flatMap(Double.init), let h = info["h"].flatMap(Double.init) {
+            panel?.setContentSize(NSSize(width: w, height: h))
+        }
         if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {
             panel?.setFrameTopLeftPoint(NSPoint(x: x, y: y))
         }
@@ -98,8 +113,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     private func makePanel() -> NSPanel {
         let panel = SettingsPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 360),
-            styleMask: [.titled, .closable, .nonactivatingPanel],
+            contentRect: NSRect(x: 0, y: 0, width: SettingsView.defaultWidth, height: 420),
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
             backing: .buffered,
             defer: true
         )
@@ -110,9 +125,13 @@ final class SettingsController: NSObject, NSWindowDelegate {
         panel.level = .floating
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
+        panel.contentMinSize = NSSize(width: SettingsView.minWidth, height: SettingsView.minHeight)
         let hosting = NSHostingController(rootView: SettingsView(model: model, shortcuts: shortcuts))
-        hosting.sizingOptions = [.preferredContentSize]
+        // The window sets its own size (fitToContent, or the person dragging
+        // an edge); SwiftUI fills it.
+        hosting.sizingOptions = []
         panel.contentViewController = hosting
+        panel.setContentSize(NSSize(width: SettingsView.defaultWidth, height: 420))
         return panel
     }
 }
@@ -327,7 +346,13 @@ enum SettingsTab: String, CaseIterable {
 }
 
 struct SettingsView: View {
-    static let width: CGFloat = 520
+    static let defaultWidth: CGFloat = 520
+    static let minWidth: CGFloat = 460
+    static let minHeight: CGFloat = 320
+    static let shortcutsHeight: CGFloat = 640
+    static let padding: CGFloat = 20
+    /// Padding plus the tab picker above the content.
+    static let chromeHeight: CGFloat = 2 * padding + 24 + 14
     @ObservedObject var model: SettingsModel
     let shortcuts: ShortcutsModel
 
@@ -341,13 +366,17 @@ struct SettingsView: View {
             .labelsHidden()
             .fixedSize()
             switch model.tab {
-            case .general: GeneralSettingsView(model: model)
-            case .shortcuts: ShortcutsSettingsView(model: shortcuts)
+            case .general:
+                ScrollView {
+                    GeneralSettingsView(model: model)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            case .shortcuts:
+                ShortcutsSettingsView(model: shortcuts)
             }
         }
-        .padding(20)
-        .frame(width: Self.width, alignment: .top)
-        .fixedSize(horizontal: false, vertical: true)
+        .padding(Self.padding)
+        .frame(minWidth: Self.minWidth, maxWidth: .infinity, minHeight: Self.minHeight, maxHeight: .infinity, alignment: .top)
     }
 }
 
