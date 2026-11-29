@@ -340,7 +340,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         let point = pixel(from: viewPoint)
         switch drag {
         case .drawing(let start):
-            draft = makeShape(from: start, to: point, previous: draft)
+            // Shift keeps lines straight (and at 45-degree steps) and boxes square.
+            draft = makeShape(from: start, to: point, previous: draft, constrained: event.modifierFlags.contains(.shift))
             delegate?.canvas(self, isDrawingAt: viewPoint)
         case .moving(let original, let start):
             let moved = original.offset(by: CGVector(dx: point.x - start.x, dy: point.y - start.y))
@@ -401,27 +402,32 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         }
     }
 
-    private func makeShape(from start: CGPoint, to end: CGPoint, previous: Annotation?) -> Annotation {
+    private func makeShape(from start: CGPoint, to end: CGPoint, previous: Annotation?, constrained: Bool = false) -> Annotation {
         let id = previous?.id ?? UUID()
         let shape: Annotation.Shape
+        let lineEnd = constrained ? AnnotationGeometry.snappedToAngle(from: start, to: end) : end
+        let boxEnd = constrained ? AnnotationGeometry.squareCorner(from: start, to: end) : end
         switch tool {
         case .arrow:
-            shape = .arrow(from: start, to: end)
+            shape = .arrow(from: start, to: lineEnd)
         case .pen:
-            if case .pen(let points)? = previous?.shape {
+            if constrained {
+                // A straight stroke from where the drag began, for underlining.
+                shape = .pen([start, lineEnd])
+            } else if case .pen(let points)? = previous?.shape {
                 shape = .pen(points + [end])
             } else {
                 shape = .pen([start])
             }
         case .highlighter:
-            shape = .highlight(CGRect(corner: start, corner: end))
+            shape = .highlight(CGRect(corner: start, corner: boxEnd))
         case .blur:
-            shape = .blur(CGRect(corner: start, corner: end))
+            shape = .blur(CGRect(corner: start, corner: boxEnd))
         case .marker:
             // Click to place; dragging before release moves it.
             shape = .marker(center: end)
         default:
-            shape = .rectangle(CGRect(corner: start, corner: end))
+            shape = .rectangle(CGRect(corner: start, corner: boxEnd))
         }
         return Annotation(id: id, shape: shape, color: color, width: width)
     }

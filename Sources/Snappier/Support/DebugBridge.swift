@@ -106,15 +106,17 @@ final class DebugBridge {
         let start = point(info["x1"], info["y1"], in: window)
         let end = point(info["x2"], info["y2"], in: window)
         let steps = Int(info["steps"] ?? "12") ?? 12
-        mouse(.leftMouseDown, at: start, in: window)
+        let mods = (info["mods"] ?? "").split(separator: ",")
+        let flags: NSEvent.ModifierFlags = mods.contains("shift") ? .shift : []
+        mouse(.leftMouseDown, at: start, in: window, modifiers: flags)
         for i in 1...max(steps, 1) {
             let t = CGFloat(i) / CGFloat(max(steps, 1))
             var p = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
             // An optional bow makes freehand strokes curve.
             if let bow = Double(info["bow"] ?? "") { p.y += CGFloat(bow) * sin(.pi * t) }
-            mouse(.leftMouseDragged, at: p, in: window)
+            mouse(.leftMouseDragged, at: p, in: window, modifiers: flags)
         }
-        mouse(.leftMouseUp, at: end, in: window)
+        mouse(.leftMouseUp, at: end, in: window, modifiers: flags)
     }
 
     /// `chars` plus optional `keyCode` and `mods` (any of "cmd,shift,opt,ctrl").

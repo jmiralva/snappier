@@ -2,6 +2,13 @@ import CoreGraphics
 import Foundation
 
 /// Bounds, hit-testing, and resize handles for Annotations, in image pixels.
+extension CGFloat {
+    func rounded(toPlaces places: Int) -> CGFloat {
+        let factor = CGFloat(pow(10.0, Double(places)))
+        return (self * factor).rounded() / factor
+    }
+}
+
 public enum AnnotationGeometry {
     /// The area an Annotation covers, including its stroke.
     public static func bounds(of annotation: Annotation, scale: CGFloat) -> CGRect {
@@ -59,6 +66,28 @@ public enum AnnotationGeometry {
         case .marker(let center):
             return hypot(point.x - center.x, point.y - center.y) <= annotation.markerRadius(scale: scale) + tolerance
         }
+    }
+
+    /// For Shift-drawing: `end` moved onto the nearest horizontal, vertical,
+    /// or 45-degree line through `start`, as far along it as the drag went.
+    public static func snappedToAngle(from start: CGPoint, to end: CGPoint) -> CGPoint {
+        let dx = end.x - start.x, dy = end.y - start.y
+        guard dx != 0 || dy != 0 else { return end }
+        let step = CGFloat.pi / 4
+        let angle = (atan2(dy, dx) / step).rounded() * step
+        let direction = CGVector(dx: cos(angle), dy: sin(angle))
+        let along = dx * direction.dx + dy * direction.dy
+        // Round away floating-point noise so a horizontal line is exactly flat.
+        return CGPoint(x: (start.x + direction.dx * along).rounded(toPlaces: 3),
+                       y: (start.y + direction.dy * along).rounded(toPlaces: 3))
+    }
+
+    /// For Shift-drawing: the corner that makes the rectangle from `start`
+    /// a square, sized by the longer side of the drag.
+    public static func squareCorner(from start: CGPoint, to end: CGPoint) -> CGPoint {
+        let dx = end.x - start.x, dy = end.y - start.y
+        let side = max(abs(dx), abs(dy))
+        return CGPoint(x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side))
     }
 
     /// True if `point` is within `reach` of the outline of `rect`.
