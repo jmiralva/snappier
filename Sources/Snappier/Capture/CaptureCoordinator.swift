@@ -47,11 +47,16 @@ final class CaptureCoordinator {
     private enum RecordingState {
         case idle
         case countingDown(RecordingIndicator)
+        /// The stream is starting, which waits on any permission prompt.
+        case starting(RecordingIndicator)
         case recording(RecordingSession, RecordingIndicator, startedAt: Date, cap: Task<Void, Never>)
         case stopping
     }
 
     private var recordingState = RecordingState.idle
+
+    /// A stop arrived while the stream was starting; honored once it starts.
+    private var stopRequestedWhileStarting = false
 
     /// A Recording is counting down, running, or being saved.
     var isRecordingActive: Bool {
@@ -579,6 +584,8 @@ extension CaptureCoordinator {
 
         let startedAt = Date()
         let session: RecordingSession
+        recordingState = .starting(indicator)
+        stopRequestedWhileStarting = false
         do {
             session = RecordingSession(outputURL: try library.temporaryURL(for: .recording))
             session.onUnexpectedStop = { [weak self] _ in
@@ -612,6 +619,11 @@ extension CaptureCoordinator {
         }
         recordingState = .recording(session, indicator, startedAt: startedAt, cap: cap)
         Log.capture.info("Recording started")
+        if stopRequestedWhileStarting {
+            stopRequestedWhileStarting = false
+            Log.capture.info("Stopping the Recording asked for while it started")
+            await stopRecording()
+        }
     }
 
     /// Any stop path: `⌘.`, the Record area shortcut, the menu bar icon, the
@@ -622,6 +634,9 @@ extension CaptureCoordinator {
             return
         case .countingDown(let indicator):
             indicator.cancelCountdown()
+            return
+        case .starting:
+            stopRequestedWhileStarting = true
             return
         case .recording(let session, let indicator, let startedAt, let cap):
             recordingState = .stopping
