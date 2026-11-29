@@ -1,37 +1,148 @@
 # Snappier
 
-A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. No subscription, no cloud, no accounts: captures live in a local folder.
+A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. Select part of the screen, mark it up, copy it, move on.
 
-> **Status:** early development. Area and window screenshots (`⌥⇧3` and `⌥⇧4`) open in the Editor, where you can draw rectangles, arrows, freehand lines, text, highlights, numbered Markers, and Blurs, and crop, then press `⌘C` or `Return` to copy and save. Click the menu bar icon for History: every Capture by date, where a click copies, a double-click re-edits, and you can drag one into another app. Search History by the text inside your Screenshots, copy a Screenshot's text with `⌘T`, or grab text from anywhere on screen with `⌥⇧2`. Record an area or a display as an MP4 with `⌥⇧5` (or `V` in the Overlay); stop with `⌘.`, `⌥⇧5`, or the menu bar icon, and the file is copied, ready to paste into Slack. Settings and About are in the menu bar icon's right-click menu. Every shortcut can be changed in Settings › Shortcuts, and old captures can move to the Trash on their own (Settings › Auto-delete; press `K` in History to keep one).
+No subscription, no account, no cloud, no analytics. Every capture lives as an ordinary file in a folder on your Mac.
 
-## What it does (v1)
+## Features
 
-- **Capture** an area, a full screen, or a window, with global shortcuts
-- **Annotate** in a lightweight editor: rectangles, arrows, pen, text, highlighter, numbered markers, blur, and crop, in six colors
-- **Copy** the result with one keystroke (`⌘C`), and it's saved to `~/Pictures/Snappier` at the same time
-- **Record** short MP4 clips of an area or a screen, with optional microphone
-- **Grab text** from anywhere on screen straight to the clipboard (OCR)
-- **Find past captures** from the menu bar, including searching by the text inside them
-- **Change any shortcut**, global or in-app, in Settings
-- **Auto-delete** old captures to the Trash after 1, 7, or 30 days (or your own number), except ones you keep
-- **Launch at login** and stay out of the Dock
+- **Capture** an area, a window, or a full screen with global shortcuts. Screenshots are saved at full Retina resolution, without the cursor, and window captures leave out the macOS window shadow.
+- **Annotate** in a lightweight Editor: rectangles, arrows, pen, text, highlighter, numbered markers, blur, and crop, in six colors and three widths. Select, move, resize, or delete any annotation, and hold Shift for straight lines and squares.
+- **Copy and save in one keystroke:** `⌘C` or `Return` copies the result to the clipboard and saves it to the Library.
+- **Re-edit later:** annotations stay editable. Double-click a capture in History to pick up where you left off.
+- **Record** an area or a whole display as an MP4, with the microphone if you want it. The file is copied when you stop, ready to paste into Slack and similar apps.
+- **Grab text** from anywhere on screen straight to the clipboard, or copy the text out of any Screenshot (on-device OCR).
+- **History** in the menu bar: every capture by date, searchable by the text inside it. Click to copy, double-click to edit, or drag one into another app.
+- **Auto-delete** old captures to the Trash after 1, 7, or 30 days (or your own number), except the ones you keep.
+- **Change any shortcut,** global or in-app, in Settings.
+- **Launch at login** and stay out of the Dock.
+
+## Using Snappier
+
+Click the menu bar icon to open History. Right-click it for Settings, About, Launch at login, and Quit.
+
+### Taking a Screenshot
+
+1. Press `⌥⇧3` and drag over the part of the screen you want. A size readout and a pixel magnifier follow the cursor. Press `Space` to take the whole display instead, or `Esc` to cancel.
+2. The Screenshot is saved right away, so nothing is lost, and the Editor opens.
+3. Mark it up, then press `⌘C` or `Return` to copy and save. `Esc` closes the Editor and keeps the unedited Screenshot in History.
+
+For a window, press `⌥⇧4`, hover over the window, and click it.
+
+### Recording the screen
+
+1. Press `⌥⇧5` (or `V` while selecting an area) and drag over what you want to record, or press `Space` for the whole display. Press `M` to turn the microphone on or off.
+2. After a 3-second countdown, recording starts. The menu bar icon turns into a red stop indicator and a thin border marks the recorded area.
+3. Stop with `⌘.`, `⌥⇧5` again, or a click on the menu bar icon. Recordings stop on their own after 5 minutes.
+
+Recordings are 30 fps MP4s with the cursor visible. System audio isn't recorded.
+
+### Default shortcuts
+
+Every shortcut below can be changed, cleared, or reset in Settings › Shortcuts. `Esc` always cancels or closes and can't be reassigned.
+
+**Global** (work in any app)
+
+| Action | Default |
+|---|---|
+| Capture area | `⌥⇧3` |
+| Capture window | `⌥⇧4` |
+| Record area | `⌥⇧5` |
+| Text capture | `⌥⇧2` |
+| Capture area (last-used mode) | `⌘⇧6` |
+| Capture full screen | not set |
+| Open History | not set |
+| Stop recording (only while recording) | `⌘.` |
+
+macOS's own `⌘⇧3`, `⌘⇧4`, and `⌘⇧5` are left alone.
+
+**While selecting an area**
+
+| Key | Action |
+|---|---|
+| `S` | Screenshot mode |
+| `V` | Recording mode |
+| `M` | Microphone on or off |
+| `Space` | Capture the whole display |
+
+**Editor**
+
+| Key | Action |
+|---|---|
+| `V` | Select, move, and resize |
+| `R` | Rectangle |
+| `A` | Arrow |
+| `P` | Pen |
+| `T` | Text |
+| `H` | Highlighter |
+| `N` | Numbered marker |
+| `O` | Blur |
+| `C` | Crop |
+| `1` to `6` | Red, orange, yellow, green, blue, black |
+| `[` and `]` | Thinner or thicker line (and smaller or larger text) |
+| `⌘C` or `Return` | Copy, save, and close |
+| `⌘T` | Copy the Screenshot's text |
+| `⌘Z` | Undo |
+| `⌘⇧Z` or `⌘Y` | Redo |
+| `Delete` | Delete the selected annotation |
+
+Single-key shortcuts are ignored while you type in a text annotation. Undo, Redo, Copy, and Close are also buttons on the Editor's toolbar.
+
+**History**
+
+| Key | Action |
+|---|---|
+| `E` | Edit the capture under the cursor |
+| `C` | Copy it |
+| `D` | Move it to the Trash |
+| `K` | Keep it (never auto-delete) |
+| `Space` | Select or deselect it |
+| `⌘A` | Select all |
+| `⌘D` | Move the selected captures to the Trash |
+| `⌘V` | Paste an image from the clipboard as a new Screenshot |
+| `⌘F` | Search |
+
+Right-click a capture in History for Copy, Copy Text, Edit, Show in Finder, Keep, and Move to Trash. Hovering a capture also shows small copy, edit, and trash buttons.
+
+### Where captures are saved
+
+Captures go to `~/Pictures/Snappier` (you can pick another folder in Settings), named like `Snappier 2026-11-29 at 10.15.42.png` or `.mp4`. Screenshots are PNGs that any app can open.
+
+Each Screenshot also has a hidden companion file next to it (`.Snappier … .png.snappier`) holding the original image and its annotations. That's what makes re-editing possible. A PNG you rename or move out of the folder in Finder is still a normal image, but Snappier can no longer re-edit it.
+
+### Settings
+
+Settings has two tabs:
+
+- **General:** the Library folder, launch at login, the shutter sound, auto-delete, and the microphone used for Recordings.
+- **Shortcuts:** every shortcut, grouped as above. Global shortcuts need `⌘`, `⌥`, or `⌃` so they can't swallow ordinary typing. Snappier warns you when a key is already used by another action, by macOS, or by another app.
+
+Auto-delete is off by default. When it's on, it runs at launch and every hour, moves captures to the Trash (never deletes them outright), and only touches files Snappier created. It asks before moving captures that are already older than the period you pick.
 
 ## Requirements
 
-- The latest macOS (Snappier targets only the current release)
-- Xcode, to build from source
-- [Homebrew](https://brew.sh) OpenSSL 3, used once to create a local signing certificate: `brew install openssl@3`
+- The current macOS release (macOS 27). Snappier targets only the latest version.
+- Xcode, to build from source.
+- [Homebrew](https://brew.sh) OpenSSL 3, used once to create a local signing certificate: `brew install openssl@3`.
 
 ## Build and install
 
-Snappier isn't notarized, so you build it yourself and sign it with a certificate that lives only in your Keychain. Signing with the same certificate every time keeps macOS's Screen Recording permission working across rebuilds.
+Snappier isn't distributed as a download or notarized by Apple, so you build it yourself. It's signed with a self-signed certificate that lives only in your Keychain. That's free and needs no Apple account, and because every build is signed with the same certificate, macOS keeps your Screen Recording permission across rebuilds instead of asking again each time.
 
-1. Clone the repository and open a Terminal in it.
+1. Clone the repository and open a Terminal in it:
+
+   ```sh
+   git clone https://github.com/jmiralva/snappier.git
+   cd snappier
+   ```
+
 2. Create the signing certificate (once per Mac):
 
    ```sh
    scripts/setup-signing.sh
    ```
+
+   The next build asks for access to the certificate in your Keychain: click **Always Allow**.
 
 3. Build, install to `/Applications`, and launch:
 
@@ -39,13 +150,34 @@ Snappier isn't notarized, so you build it yourself and sign it with a certificat
    scripts/install.sh
    ```
 
-   If the build stops with a message that macOS doesn't trust the certificate yet, run the `security add-trusted-cert` command it prints (it asks for your password), then run `scripts/install.sh` again.
+   If the build stops because macOS doesn't trust the certificate yet, run the `security add-trusted-cert` command it prints (it asks for your password), then run `scripts/install.sh` again.
 
-4. Take a screenshot with `⌥⇧4`. The first time, macOS asks for Screen Recording permission: turn on Snappier in System Settings › Privacy & Security › Screen & System Audio Recording, then try again.
+To update, pull the latest changes and run `scripts/install.sh` again. Your captures and settings are kept.
 
-To update, pull and run `scripts/install.sh` again. Run the tests with `swift test`.
+The scripts:
 
-Right-click the menu bar icon (or use **Settings…** at the bottom of History) for Settings: the Library folder, launch at login, the shutter sound, auto-delete, the microphone used for Recordings, and every shortcut.
+- `scripts/setup-signing.sh`: creates the "Snappier Local Signing" certificate in your login Keychain. Safe to run again; it does nothing if the certificate exists. The certificate and its key never leave your Mac.
+- `scripts/build.sh`: builds a release version and signs `build/Snappier.app`.
+- `scripts/install.sh`: runs the build, replaces `/Applications/Snappier.app`, and launches it.
+
+Always run the installed app in `/Applications`. Running the binary from `.build` or with `swift run` makes macOS attribute Screen Recording to Terminal instead of Snappier.
+
+## Permissions
+
+- **Screen Recording** (required): the first capture asks for it. Turn on Snappier in System Settings › Privacy & Security › Screen & System Audio Recording, then try again.
+- **Microphone** (optional): asked for the first time you record with the mic on. Snappier only listens while a Recording with the mic on is running.
+
+Text recognition runs on your Mac with Apple's Vision framework. Nothing is uploaded anywhere.
+
+## Development
+
+Run the tests with `swift test`. They cover `SnappierCore`, the part of the app that doesn't need a screen: file naming, geometry, annotations, shortcuts, History, and auto-delete.
+
+To follow the app's logs:
+
+```sh
+log stream --predicate 'subsystem == "dev.snappier.app"'
+```
 
 ## Inspired by Zappy
 
