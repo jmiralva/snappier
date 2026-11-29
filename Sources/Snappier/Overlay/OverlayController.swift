@@ -4,16 +4,20 @@ import SnappierCore
 /// Shows the frozen Overlay on every display and waits for the user to pick
 /// something or cancel.
 ///
+/// The Overlay windows are non-activating panels: one of them takes the
+/// keyboard while the app the user was in stays frontmost.
+///
 /// The Overlay must never trap the user, so besides `Esc` and a right-click
-/// it also cancels when Snappier loses activation or another app comes
-/// forward, when the Overlay can't take keys within 300 ms, and when the
-/// displays change.
+/// it also cancels when no Overlay window has the keyboard within 300 ms,
+/// when the keyboard leaves the Overlay windows, when another app activates
+/// or Snappier resigns activation, and when the displays change.
 @MainActor
 final class OverlayController: OverlayViewDelegate {
-    private static let activationTimeout: Duration = .milliseconds(300)
+    private static let keyboardTimeout: Duration = .milliseconds(300)
 
     /// The app that was frontmost when the Overlay opened, activated again
-    /// when it closes. `nil` when that was Snappier itself.
+    /// when it closes if it is no longer frontmost by then. `nil` when that
+    /// was Snappier itself.
     private(set) var previousApp: NSRunningApplication?
 
     private let displays: [FrozenDisplay]
@@ -23,9 +27,8 @@ final class OverlayController: OverlayViewDelegate {
     /// Window mode: the frontmost window under the cursor, if any.
     private var hoveredWindow: WindowInfo?
     private var windows: [OverlayWindow] = []
-    private var observers: [NSObjectProtocol] = []
-    private var workspaceObservers: [NSObjectProtocol] = []
-    private var activationTimeoutTask: Task<Void, Never>?
+    private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+    private var keyboardTimeoutTask: Task<Void, Never>?
     private var continuation: CheckedContinuation<OverlayOutcome, Never>?
     private var hasStarted = false
     private var hasFinished = false
@@ -77,14 +80,15 @@ final class OverlayController: OverlayViewDelegate {
         for window in windows {
             window.orderFrontRegardless()
         }
-        NSApp.activate()
 
+        // No `NSApp.activate()`: the panels take the keyboard without it.
         let keyIndex = ScreenGeometry.screenIndex(
             containing: NSEvent.mouseLocation,
             frames: windows.map(\.frame)
         ) ?? 0
         let keyWindow = windows[keyIndex]
-        keyWindow.makeKeyAndOrderFront(nil)
+        keyWindow.makeKey()
+        keyWindow.makeFirstResponder(keyWindow.overlayView)
         keyWindow.overlayView.cursor.set()
         // Show the magnifier, or light up the window, under the cursor
         // without waiting for it to move.
@@ -98,39 +102,78 @@ final class OverlayController: OverlayViewDelegate {
             // activation with whatever they switched to.
             controller.finish(.cancelled, reactivatingPreviousApp: false)
         }
-        // Snappier may not have been activated (the Overlay is a non-activating
-        // panel), so also watch for any other app coming forward.
-        let workspaceToken = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated {
-                guard let self, !self.hasFinished, app != NSRunningApplication.current else { return }
-                self.finish(.cancelled, reactivatingPreviousApp: false)
+        observeOtherAppActivation()
+        for window in windows {
+            observe(NSWindow.didResignKeyNotification, object: window) { controller in
+                controller.checkKeyboardAfterResignKey()
             }
         }
-        workspaceObservers.append(workspaceToken)
         observe(NSApplication.didChangeScreenParametersNotification) { controller in
             Log.capture.info("Displays changed while the Overlay was up; cancelling")
             controller.finish(.cancelled)
         }
-        activationTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.activationTimeout)
-            guard !Task.isCancelled, let self, !self.hasFinished,
-                  !self.windows.contains(where: \.isKeyWindow) else { return }
-            Log.capture.error("Overlay could not take keys")
+        keyboardTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.keyboardTimeout)
+            guard !Task.isCancelled, let self, !self.hasFinished, !self.hasKeyWindow else { return }
+            Log.capture.error("Overlay could not take the keyboard")
             self.finish(.cancelled)
         }
     }
 
-    private func observe(_ name: Notification.Name, _ handler: @escaping @MainActor (OverlayController) -> Void) {
-        let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+    /// Whether one of the Overlay windows has the keyboard.
+    private var hasKeyWindow: Bool {
+        windows.contains(where: \.isKeyWindow)
+    }
+
+    /// An Overlay window lost the keyboard. A click on another display's
+    /// window moves it there: that window becomes key right after this one
+    /// resigns, so the check waits a main-queue turn before deciding the
+    /// keyboard has left the Overlay.
+    private func checkKeyboardAfterResignKey() {
+        Task { @MainActor [weak self] in
+            guard let self, !self.hasFinished, !self.hasKeyWindow else { return }
+            Log.capture.info("The keyboard left the Overlay; cancelling")
+            self.finish(.cancelled, reactivatingPreviousApp: false)
+        }
+    }
+
+    private func observe(
+        _ name: Notification.Name,
+        object: AnyObject? = nil,
+        _ handler: @escaping @MainActor (OverlayController) -> Void
+    ) {
+        let token = NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.hasFinished else { return }
                 handler(self)
             }
         }
-        observers.append(token)
+        observers.append((.default, token))
+    }
+
+    /// Cancels, leaving activation where it is, when an app other than
+    /// Snappier activates. This is how a switch-away (⌘⇥, a notification
+    /// click) usually shows up now: the previous app stays frontmost while
+    /// the Overlay is up, so Snappier may never become active to resign.
+    /// Workspace notifications post on the workspace's own center.
+    private func observeOtherAppActivation() {
+        let center = NSWorkspace.shared.notificationCenter
+        let ownPID = NSRunningApplication.current.processIdentifier
+        let token = center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let activated, activated.processIdentifier != ownPID else { return }
+            let name = activated.bundleIdentifier ?? "Another app"
+            MainActor.assumeIsolated {
+                guard let self, !self.hasFinished else { return }
+                Log.capture.info("\(name, privacy: .public) activated while the Overlay was up; cancelling")
+                self.finish(.cancelled, reactivatingPreviousApp: false)
+            }
+        }
+        observers.append((center, token))
     }
 
     // MARK: - Window mode
@@ -156,24 +199,21 @@ final class OverlayController: OverlayViewDelegate {
         self.continuation = nil
 
         tearDown()
-        if reactivatingPreviousApp {
-            // Hand activation back so `⌘V` pastes into the app the user was in.
-            previousApp?.reactivate()
+        // The previous app usually stays frontmost while the Overlay is up.
+        // When it doesn't, hand activation back so `⌘V` pastes into it.
+        if reactivatingPreviousApp, let previousApp, NSWorkspace.shared.frontmostApplication != previousApp {
+            previousApp.reactivate()
         }
         continuation.resume(returning: outcome)
     }
 
     private func tearDown() {
-        activationTimeoutTask?.cancel()
-        activationTimeoutTask = nil
-        for token in observers {
-            NotificationCenter.default.removeObserver(token)
+        keyboardTimeoutTask?.cancel()
+        keyboardTimeoutTask = nil
+        for (center, token) in observers {
+            center.removeObserver(token)
         }
         observers = []
-        for token in workspaceObservers {
-            NSWorkspace.shared.notificationCenter.removeObserver(token)
-        }
-        workspaceObservers = []
         for window in windows {
             window.orderOut(nil)
             window.close()
