@@ -16,6 +16,11 @@ public enum AnnotationGeometry {
             return boundingBox(points).insetBy(dx: -half, dy: -half)
         case .text(let origin, let string):
             return AnnotationRenderer.textBounds(string, at: origin, size: annotation.width.textPoints * scale)
+        case .highlight(let rect), .blur(let rect):
+            return rect.standardized
+        case .marker(let center):
+            let r = annotation.width.markerRadiusPoints * scale
+            return CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
         }
     }
 
@@ -49,8 +54,10 @@ public enum AnnotationGeometry {
                 return true
             }
             return false
-        case .text:
+        case .text, .highlight, .blur:
             return bounds(of: annotation, scale: scale).insetBy(dx: -tolerance, dy: -tolerance).contains(point)
+        case .marker(let center):
+            return hypot(point.x - center.x, point.y - center.y) <= annotation.width.markerRadiusPoints * scale + tolerance
         }
     }
 
@@ -79,12 +86,12 @@ public enum AnnotationGeometry {
     /// text only move.
     public static func handles(of annotation: Annotation) -> [(Handle, CGPoint)] {
         switch annotation.shape {
-        case .rectangle(let r):
+        case .rectangle(let r), .highlight(let r), .blur(let r):
             [(.topLeft, CGPoint(x: r.minX, y: r.minY)), (.topRight, CGPoint(x: r.maxX, y: r.minY)),
              (.bottomLeft, CGPoint(x: r.minX, y: r.maxY)), (.bottomRight, CGPoint(x: r.maxX, y: r.maxY))]
         case .arrow(let from, let to):
             [(.arrowStart, from), (.arrowEnd, to)]
-        case .pen, .text:
+        case .pen, .text, .marker:
             []
         }
     }
@@ -94,19 +101,25 @@ public enum AnnotationGeometry {
         handles(of: annotation).first { hypot($0.1.x - point.x, $0.1.y - point.y) <= tolerance }?.0
     }
 
+    /// `rect` with one corner moved to `point`, the opposite corner fixed.
+    public static func movingCorner(_ handle: Handle, of r: CGRect, to point: CGPoint) -> CGRect {
+        switch handle {
+        case .topLeft: CGRect(corner: point, corner: CGPoint(x: r.maxX, y: r.maxY))
+        case .topRight: CGRect(corner: point, corner: CGPoint(x: r.minX, y: r.maxY))
+        case .bottomLeft: CGRect(corner: point, corner: CGPoint(x: r.maxX, y: r.minY))
+        case .bottomRight: CGRect(corner: point, corner: CGPoint(x: r.minX, y: r.minY))
+        case .arrowStart, .arrowEnd: r
+        }
+    }
+
     /// `annotation` with `handle` moved to `point`. A rectangle corner drag
     /// keeps the opposite corner fixed, and may flip past it.
     public static func moving(_ handle: Handle, of annotation: Annotation, to point: CGPoint) -> Annotation {
         var copy = annotation
+        if let r = annotation.rect {
+            return annotation.withRect(movingCorner(handle, of: r, to: point))
+        }
         switch (annotation.shape, handle) {
-        case (.rectangle(let r), .topLeft):
-            copy.shape = .rectangle(CGRect(corner: point, corner: CGPoint(x: r.maxX, y: r.maxY)))
-        case (.rectangle(let r), .topRight):
-            copy.shape = .rectangle(CGRect(corner: point, corner: CGPoint(x: r.minX, y: r.maxY)))
-        case (.rectangle(let r), .bottomLeft):
-            copy.shape = .rectangle(CGRect(corner: point, corner: CGPoint(x: r.maxX, y: r.minY)))
-        case (.rectangle(let r), .bottomRight):
-            copy.shape = .rectangle(CGRect(corner: point, corner: CGPoint(x: r.minX, y: r.minY)))
         case (.arrow(_, let to), .arrowStart):
             copy.shape = .arrow(from: point, to: to)
         case (.arrow(let from, _), .arrowEnd):

@@ -4,7 +4,7 @@ import SnappierCore
 /// What the Editor hands back when it closes.
 enum EditorOutcome {
     /// `⌘C` or `Return`: the Rendered image and the Annotations it was made from.
-    case finished(rendered: CapturedImage, annotations: [Annotation])
+    case finished(rendered: CapturedImage, annotations: [Annotation], crop: CGRect?)
     /// `Esc`: nothing to save.
     case closed
 }
@@ -21,7 +21,7 @@ final class EditorWindow: NSPanel {
 /// Opens one Screenshot in the Editor and reports how it was finished.
 @MainActor
 final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
-    private static let minimumSize = NSSize(width: 500, height: 140)
+    private static let minimumSize = NSSize(width: 640, height: 160)
     private static let toolbarMargin: CGFloat = 12
 
     private let captured: CapturedImage
@@ -31,9 +31,9 @@ final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
     private var toolbarAtTop = false
     private var continuation: CheckedContinuation<EditorOutcome, Never>?
 
-    init(captured: CapturedImage, annotations: [Annotation] = []) {
+    init(captured: CapturedImage, annotations: [Annotation] = [], crop: CGRect? = nil) {
         self.captured = captured
-        canvas = EditorCanvasView(original: captured.image, scale: captured.scale, annotations: annotations)
+        canvas = EditorCanvasView(original: captured.image, scale: captured.scale, annotations: annotations, crop: crop)
         toolbar = EditorToolbar(canvas: canvas)
         window = EditorWindow(
             contentRect: NSRect(origin: .zero, size: Self.minimumSize),
@@ -143,16 +143,17 @@ final class EditorController: NSObject, EditorCanvasDelegate, NSWindowDelegate {
 
     func canvasRequestsCopyAndClose(_ canvas: EditorCanvasView) {
         let annotations = canvas.annotations
+        let crop = canvas.crop
         let rendered: CapturedImage
-        if annotations.isEmpty {
+        if annotations.isEmpty && crop == nil {
             rendered = captured
-        } else if let image = AnnotationRenderer.render(original: captured.image, annotations: annotations, scale: captured.scale) {
+        } else if let image = AnnotationRenderer.render(original: captured.image, annotations: annotations, scale: captured.scale, crop: crop) {
             rendered = CapturedImage(image: image, scale: captured.scale, capturedAt: captured.capturedAt)
         } else {
             Log.editor.error("Rendering failed; copying the Original instead")
             rendered = captured
         }
-        close(with: .finished(rendered: rendered, annotations: annotations))
+        close(with: .finished(rendered: rendered, annotations: annotations, crop: crop))
     }
 
     func canvasRequestsClose(_ canvas: EditorCanvasView) {

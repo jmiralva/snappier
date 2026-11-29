@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The hidden file next to a Screenshot that keeps its Original and
@@ -16,12 +17,15 @@ public struct CompanionFile: Codable, Equatable, Sendable {
     public var originalPNG: Data
     public var scale: Double
     public var annotations: [Annotation]
+    /// The Crop in Original pixels, or nil for the whole image.
+    public var crop: CGRect?
 
-    public init(originalPNG: Data, scale: Double, annotations: [Annotation]) {
+    public init(originalPNG: Data, scale: Double, annotations: [Annotation], crop: CGRect? = nil) {
         self.version = Self.currentVersion
         self.originalPNG = originalPNG
         self.scale = scale
         self.annotations = annotations
+        self.crop = crop
     }
 
     /// Where the Companion file for `renderedURL` lives.

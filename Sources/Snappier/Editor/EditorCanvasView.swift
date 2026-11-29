@@ -27,6 +27,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             guard tool != oldValue else { return }
             endTextEditing()
             if tool != .select { selectedID = nil }
+            needsDisplay = true
             window?.invalidateCursorRects(for: self)
             delegate?.canvasStateDidChange(self)
         }
@@ -60,7 +61,13 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         case drawing(start: CGPoint)
         case moving(original: Annotation, start: CGPoint)
         case resizing(original: Annotation, handle: AnnotationGeometry.Handle)
+        /// `before` is the Crop when the drag began, for one undo step.
+        case cropNew(start: CGPoint, before: CGRect?)
+        case cropMove(original: CGRect, start: CGPoint, before: CGRect?)
+        case cropCorner(original: CGRect, handle: AnnotationGeometry.Handle, before: CGRect?)
     }
+
+    private var imagePixelSize: CGSize { CGSize(width: original.width, height: original.height) }
 
     // Text editing
     private var textView: EditorTextView?
@@ -68,10 +75,10 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     /// The text Annotation as it was before editing began, nil for a new one.
     private var editingTextOriginal: Annotation?
 
-    init(original: CGImage, scale: CGFloat, annotations: [Annotation]) {
+    init(original: CGImage, scale: CGFloat, annotations: [Annotation], crop: CGRect? = nil) {
         self.original = original
         self.scale = scale
-        self.document = EditorDocument(annotations: annotations)
+        self.document = EditorDocument(annotations: annotations, crop: crop)
         super.init(frame: .zero)
         wantsLayer = true
     }
@@ -84,6 +91,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     var annotations: [Annotation] { document.annotations }
+    var crop: CGRect? { document.crop }
     var canUndo: Bool { document.canUndo }
     var canRedo: Bool { document.canRedo }
     var isEditingText: Bool { textView != nil }
@@ -139,14 +147,41 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         ctx.draw(original, in: CGRect(x: 0, y: 0, width: original.width, height: original.height))
         ctx.restoreGState()
 
-        for annotation in document.annotations where annotation.id != editingText?.id {
-            AnnotationRenderer.draw(annotation, in: ctx, scale: scale)
-        }
-        if let draft { AnnotationRenderer.draw(draft, in: ctx, scale: scale) }
-        if let editingText { AnnotationRenderer.draw(editingText, in: ctx, scale: scale) }
+        // One list, so Markers number in order and the draft takes its place at the end.
+        var visible = document.annotations.map { $0.id == editingText?.id ? (editingText ?? $0) : $0 }
+        if let editingText, !visible.contains(where: { $0.id == editingText.id }) { visible.append(editingText) }
+        if let draft { visible.append(draft) }
+        AnnotationRenderer.draw(visible, in: ctx, scale: scale, original: original)
         ctx.restoreGState()
 
+        drawCrop()
         drawSelection()
+    }
+
+    /// Darkens what the Crop leaves out and outlines what it keeps.
+    private func drawCrop() {
+        guard let crop = document.crop else { return }
+        let r = imageRect
+        let kept = NSRect(origin: viewPoint(from: crop.origin), size: NSSize(width: crop.width * zoom, height: crop.height * zoom))
+        let outside = NSBezierPath(rect: r)
+        outside.append(NSBezierPath(rect: kept).reversed)
+        NSColor.black.withAlphaComponent(tool == .crop ? 0.6 : 0.75).setFill()
+        outside.fill()
+        let border = NSBezierPath(rect: kept.insetBy(dx: -0.5, dy: -0.5))
+        border.lineWidth = 1
+        if tool == .crop { border.setLineDash([5, 3], count: 2, phase: 0) }
+        (tool == .crop ? Theme.accent : NSColor.white.withAlphaComponent(0.5)).setStroke()
+        border.stroke()
+        guard tool == .crop else { return }
+        for corner in [NSPoint(x: kept.minX, y: kept.minY), NSPoint(x: kept.maxX, y: kept.minY),
+                       NSPoint(x: kept.minX, y: kept.maxY), NSPoint(x: kept.maxX, y: kept.maxY)] {
+            let handle = NSBezierPath(ovalIn: NSRect(x: corner.x - 5, y: corner.y - 5, width: 10, height: 10))
+            NSColor.white.setFill()
+            handle.fill()
+            Theme.accent.setStroke()
+            handle.lineWidth = 1.5
+            handle.stroke()
+        }
     }
 
     private func drawSelection() {
@@ -226,9 +261,27 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
                 let origin = CGPoint(x: point.x, y: point.y - size * 0.6)
                 beginTextEditing(Annotation(shape: .text(origin: origin, string: ""), color: color, width: width), isNew: true)
             }
-        case .rectangle, .arrow, .pen:
+        case .rectangle, .arrow, .pen, .highlighter, .blur, .marker:
             drag = .drawing(start: point)
             draft = makeShape(from: point, to: point, previous: nil)
+            needsDisplay = true
+        case .crop:
+            let before = document.crop
+            if let crop = before {
+                let corners: [(AnnotationGeometry.Handle, CGPoint)] = [
+                    (.topLeft, CGPoint(x: crop.minX, y: crop.minY)), (.topRight, CGPoint(x: crop.maxX, y: crop.minY)),
+                    (.bottomLeft, CGPoint(x: crop.minX, y: crop.maxY)), (.bottomRight, CGPoint(x: crop.maxX, y: crop.maxY)),
+                ]
+                if let corner = corners.first(where: { hypot($0.1.x - point.x, $0.1.y - point.y) <= 8 / zoom }) {
+                    drag = .cropCorner(original: crop, handle: corner.0, before: before)
+                    return
+                }
+                if crop.contains(point) {
+                    drag = .cropMove(original: crop, start: point, before: before)
+                    return
+                }
+            }
+            drag = .cropNew(start: point, before: before)
         }
     }
 
@@ -246,10 +299,27 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         case .resizing(let original, let handle):
             replaceLive(AnnotationGeometry.moving(handle, of: original, to: point))
             delegate?.canvas(self, isDrawingAt: viewPoint)
+        case .cropNew(let start, _):
+            document.replaceCropWithoutHistory(clampedToImage(CGRect(corner: start, corner: point)))
+            delegate?.canvas(self, isDrawingAt: viewPoint)
+        case .cropMove(let original, let start, _):
+            var moved = original.offsetBy(dx: point.x - start.x, dy: point.y - start.y)
+            moved.origin.x = min(max(moved.origin.x, 0), imagePixelSize.width - moved.width)
+            moved.origin.y = min(max(moved.origin.y, 0), imagePixelSize.height - moved.height)
+            document.replaceCropWithoutHistory(moved)
+            delegate?.canvas(self, isDrawingAt: viewPoint)
+        case .cropCorner(let original, let handle, _):
+            document.replaceCropWithoutHistory(clampedToImage(AnnotationGeometry.movingCorner(handle, of: original, to: point)))
+            delegate?.canvas(self, isDrawingAt: viewPoint)
         case nil:
             return
         }
         needsDisplay = true
+    }
+
+    private func clampedToImage(_ rect: CGRect) -> CGRect {
+        let clamped = rect.intersection(CGRect(origin: .zero, size: imagePixelSize))
+        return clamped.isNull ? .zero : clamped
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -268,6 +338,11 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             guard let current = document.annotation(withID: original.id), current != original else { return }
             liveRestore(original)
             document.update(current)
+        case .cropNew(_, let before), .cropMove(_, _, let before), .cropCorner(_, _, let before):
+            let final = document.crop
+            document.replaceCropWithoutHistory(before)
+            // A click without a drag clears the Crop.
+            document.setCrop(final.flatMap { $0.width < 4 || $0.height < 4 ? nil : $0 }, imageSize: imagePixelSize)
         case nil:
             break
         }
@@ -285,6 +360,13 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             } else {
                 shape = .pen([start])
             }
+        case .highlighter:
+            shape = .highlight(CGRect(corner: start, corner: end))
+        case .blur:
+            shape = .blur(CGRect(corner: start, corner: end))
+        case .marker:
+            // Click to place; dragging before release moves it.
+            shape = .marker(center: end)
         default:
             shape = .rectangle(CGRect(corner: start, corner: end))
         }

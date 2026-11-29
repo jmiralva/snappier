@@ -1,9 +1,9 @@
 import AppKit
 import SnappierCore
 
-/// The Editor's tools. M4 adds the rest.
+/// The Editor's tools, in toolbar order.
 enum EditorTool: CaseIterable {
-    case select, rectangle, arrow, pen, text
+    case select, rectangle, arrow, pen, text, highlighter, marker, blur, crop
 
     var action: EditorAction {
         switch self {
@@ -12,6 +12,10 @@ enum EditorTool: CaseIterable {
         case .arrow: .toolArrow
         case .pen: .toolPen
         case .text: .toolText
+        case .highlighter: .toolHighlighter
+        case .marker: .toolMarker
+        case .blur: .toolBlur
+        case .crop: .toolCrop
         }
     }
 
@@ -27,6 +31,10 @@ enum EditorTool: CaseIterable {
         case .arrow: "Arrow"
         case .pen: "Pen"
         case .text: "Text"
+        case .highlighter: "Highlighter"
+        case .marker: "Marker"
+        case .blur: "Blur"
+        case .crop: "Crop"
         }
     }
 
@@ -37,6 +45,10 @@ enum EditorTool: CaseIterable {
         case .arrow: "arrow.up.right"
         case .pen: "scribble"
         case .text: "textformat"
+        case .highlighter: "highlighter"
+        case .marker: "1.circle.fill"
+        case .blur: "checkerboard.rectangle"
+        case .crop: "crop"
         }
     }
 }

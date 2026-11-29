@@ -56,6 +56,15 @@ public enum StrokeWidth: Int, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// Marker radius in points.
+    public var markerRadiusPoints: CGFloat {
+        switch self {
+        case .thin: 11
+        case .medium: 15
+        case .thick: 21
+        }
+    }
+
     public var thinner: StrokeWidth { StrokeWidth(rawValue: max(rawValue - 1, 0)) ?? self }
     public var thicker: StrokeWidth { StrokeWidth(rawValue: min(rawValue + 1, 2)) ?? self }
 }
@@ -69,6 +78,12 @@ public struct Annotation: Codable, Equatable, Identifiable, Sendable {
         case pen([CGPoint])
         /// `origin` is the top-left of the first line.
         case text(origin: CGPoint, string: String)
+        /// A translucent marker-pen rectangle.
+        case highlight(CGRect)
+        /// A numbered circle; its number comes from its order among Markers.
+        case marker(center: CGPoint)
+        /// Pixelates the Original under it.
+        case blur(CGRect)
     }
 
     public var id: UUID
@@ -96,6 +111,37 @@ public struct Annotation: Codable, Equatable, Identifiable, Sendable {
             copy.shape = .pen(points.map(move))
         case .text(let origin, let string):
             copy.shape = .text(origin: move(origin), string: string)
+        case .highlight(let rect):
+            copy.shape = .highlight(rect.offsetBy(dx: delta.dx, dy: delta.dy))
+        case .marker(let center):
+            copy.shape = .marker(center: move(center))
+        case .blur(let rect):
+            copy.shape = .blur(rect.offsetBy(dx: delta.dx, dy: delta.dy))
+        }
+        return copy
+    }
+
+    public var isMarker: Bool {
+        if case .marker = shape { return true }
+        return false
+    }
+
+    /// The rectangle of a rectangle, highlight, or Blur.
+    public var rect: CGRect? {
+        switch shape {
+        case .rectangle(let r), .highlight(let r), .blur(let r): r
+        default: nil
+        }
+    }
+
+    /// The same kind of rectangle shape with a new rectangle. No-op for other shapes.
+    public func withRect(_ r: CGRect) -> Annotation {
+        var copy = self
+        switch shape {
+        case .rectangle: copy.shape = .rectangle(r)
+        case .highlight: copy.shape = .highlight(r)
+        case .blur: copy.shape = .blur(r)
+        default: break
         }
         return copy
     }
@@ -103,8 +149,10 @@ public struct Annotation: Codable, Equatable, Identifiable, Sendable {
     /// True if the Annotation draws nothing worth keeping (a click without a drag).
     public var isDegenerate: Bool {
         switch shape {
-        case .rectangle(let rect):
+        case .rectangle(let rect), .highlight(let rect), .blur(let rect):
             rect.width < 2 || rect.height < 2
+        case .marker:
+            false
         case .arrow(let from, let to):
             hypot(to.x - from.x, to.y - from.y) < 4
         case .pen(let points):

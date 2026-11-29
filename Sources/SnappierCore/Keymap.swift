@@ -53,6 +53,7 @@ public struct KeyCombo: Hashable, Codable, Sendable {
 /// `Keymap` by action, never compared to a literal, so keys can be rebound later.
 public enum EditorAction: String, CaseIterable, Codable, Sendable {
     case toolSelect, toolRectangle, toolArrow, toolPen, toolText
+    case toolHighlighter, toolMarker, toolBlur, toolCrop
     case color1, color2, color3, color4, color5, color6
     case thinner, thicker
     case copyAndClose, copyAndCloseAlternate
@@ -89,6 +90,10 @@ extension Keymap where Action == EditorAction {
         .toolArrow: KeyCombo("a"),
         .toolPen: KeyCombo("p"),
         .toolText: KeyCombo("t"),
+        .toolHighlighter: KeyCombo("h"),
+        .toolMarker: KeyCombo("n"),
+        .toolBlur: KeyCombo("o"),
+        .toolCrop: KeyCombo("c"),
         .color1: KeyCombo("1"),
         .color2: KeyCombo("2"),
         .color3: KeyCombo("3"),

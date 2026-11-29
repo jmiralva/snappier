@@ -10,7 +10,8 @@ import Foundation
 public enum AnnotationRenderer {
     /// Flattens `annotations` onto `original`. The result keeps the Original's
     /// pixel size and color space. Returns nil if no bitmap context could be made.
-    public static func render(original: CGImage, annotations: [Annotation], scale: CGFloat) -> CGImage? {
+    /// With `crop`, the result is cut to that rectangle (image pixels).
+    public static func render(original: CGImage, annotations: [Annotation], scale: CGFloat, crop: CGRect? = nil) -> CGImage? {
         let width = original.width
         let height = original.height
         let space = bitmapColorSpace(for: original)
@@ -26,8 +27,13 @@ public enum AnnotationRenderer {
         ctx.draw(original, in: CGRect(x: 0, y: 0, width: width, height: height))
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: 1, y: -1)
-        draw(annotations, in: ctx, scale: scale)
-        return ctx.makeImage()
+        draw(annotations, in: ctx, scale: scale, original: original)
+        guard let full = ctx.makeImage() else { return nil }
+        guard let crop else { return full }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let clamped = crop.integral.intersection(bounds)
+        guard !clamped.isNull, clamped.width >= 1, clamped.height >= 1 else { return full }
+        return full.cropping(to: clamped)
     }
 
     /// The Original's color space when an 8-bit RGB bitmap can use it, else sRGB.
@@ -38,13 +44,27 @@ public enum AnnotationRenderer {
         return CGColorSpace(name: CGColorSpace.sRGB)!
     }
 
-    public static func draw(_ annotations: [Annotation], in ctx: CGContext, scale: CGFloat) {
+    /// Draws in order. Markers are numbered 1, 2, 3… in the order they appear,
+    /// so removing one renumbers the rest. Blurs pixelate `original`.
+    public static func draw(_ annotations: [Annotation], in ctx: CGContext, scale: CGFloat, original: CGImage?) {
+        let numbers = markerNumbers(annotations)
         for annotation in annotations {
-            draw(annotation, in: ctx, scale: scale)
+            draw(annotation, in: ctx, scale: scale, original: original, markerNumber: numbers[annotation.id] ?? 1)
         }
     }
 
-    public static func draw(_ annotation: Annotation, in ctx: CGContext, scale: CGFloat) {
+    /// Each Marker's number, by id.
+    public static func markerNumbers(_ annotations: [Annotation]) -> [UUID: Int] {
+        var numbers: [UUID: Int] = [:]
+        var next = 1
+        for annotation in annotations where annotation.isMarker {
+            numbers[annotation.id] = next
+            next += 1
+        }
+        return numbers
+    }
+
+    public static func draw(_ annotation: Annotation, in ctx: CGContext, scale: CGFloat, original: CGImage?, markerNumber: Int = 1) {
         let lineWidth = annotation.width.points * scale
         let color = annotation.color.cgColor()
         ctx.saveGState()
@@ -78,7 +98,77 @@ public enum AnnotationRenderer {
             ctx.strokePath()
         case .text(let origin, let string):
             drawText(string, at: origin, color: annotation.color, size: annotation.width.textPoints * scale, in: ctx)
+        case .highlight(let rect):
+            // Multiply, like a marker pen: text under it stays dark and readable.
+            ctx.setBlendMode(.multiply)
+            ctx.setFillColor(annotation.color.cgColor(alpha: annotation.color == .black ? 0.35 : 0.55))
+            ctx.fill(rect.standardized)
+        case .marker(let center):
+            drawMarker(number: markerNumber, at: center, color: annotation.color, radius: annotation.width.markerRadiusPoints * scale, in: ctx)
+        case .blur(let rect):
+            if let original { pixelate(original, in: rect.standardized, scale: scale, ctx: ctx) }
         }
+    }
+
+    // MARK: Markers
+
+    public static func drawMarker(number: Int, at center: CGPoint, color: AnnotationColor, radius: CGFloat, in ctx: CGContext) {
+        let circle = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        ctx.setFillColor(color.cgColor())
+        ctx.fillEllipse(in: circle)
+        // A thin white ring keeps it visible on any background.
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9))
+        ctx.setLineWidth(max(radius * 0.1, 1))
+        ctx.strokeEllipse(in: circle.insetBy(dx: radius * 0.05, dy: radius * 0.05))
+
+        let label = String(number)
+        let size = radius * (label.count > 1 ? 1.0 : 1.2)
+        let font = font(size: size)
+        let textColor = color == .yellow ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        let line = CTLineCreateWithAttributedString(attributed(label, font: font, color: textColor))
+        // The glyphs' ink, in y-up text space and independent of the context,
+        // so digits sit optically centered rather than by their line box.
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: center.x - ink.midX, y: center.y + ink.midY)
+        ctx.setTextDrawingMode(.fill)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    // MARK: Blur
+
+    /// Pixel block size for a Blur: heavy enough that text can't be read.
+    public static func blurBlockSize(for rect: CGRect, scale: CGFloat) -> CGFloat {
+        max(10 * scale, min(rect.width, rect.height) / 6)
+    }
+
+    /// Draws `rect` of `original` as big blocks of averaged color.
+    static func pixelate(_ original: CGImage, in rect: CGRect, scale: CGFloat, ctx: CGContext) {
+        let bounds = CGRect(x: 0, y: 0, width: original.width, height: original.height)
+        let area = rect.integral.intersection(bounds)
+        guard !area.isNull, area.width >= 1, area.height >= 1,
+              let piece = original.cropping(to: area) else { return }
+        let block = blurBlockSize(for: area, scale: scale)
+        let smallWidth = max(1, Int((area.width / block).rounded(.up)))
+        let smallHeight = max(1, Int((area.height / block).rounded(.up)))
+        guard let small = CGContext(
+            data: nil, width: smallWidth, height: smallHeight, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        small.interpolationQuality = .high
+        small.draw(piece, in: CGRect(x: 0, y: 0, width: smallWidth, height: smallHeight))
+        guard let blocks = small.makeImage() else { return }
+        ctx.saveGState()
+        ctx.interpolationQuality = .none
+        ctx.clip(to: area)
+        // The context is flipped; flip the image back upright inside `area`.
+        ctx.translateBy(x: area.minX, y: area.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(blocks, in: CGRect(x: 0, y: 0, width: area.width, height: area.height))
+        ctx.restoreGState()
     }
 
     /// The filled triangle at the end of an arrow, and where the shaft stops.
@@ -132,7 +222,7 @@ public enum AnnotationRenderer {
 
     static func outlineWidth(for size: CGFloat) -> CGFloat { max(size * 0.09, 1) }
 
-    private static func attributed(_ string: String, font: CTFont, color: CGColor?) -> CFAttributedString {
+    static func attributed(_ string: String, font: CTFont, color: CGColor?) -> CFAttributedString {
         var attributes: [CFString: Any] = [kCTFontAttributeName: font]
         if let color { attributes[kCTForegroundColorAttributeName] = color }
         return CFAttributedStringCreate(nil, string as CFString, attributes as CFDictionary)

@@ -2,7 +2,7 @@
 
 A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. No subscription, no cloud, no accounts: captures live in a local folder.
 
-> **Status:** early development. Area and window screenshots (`⌥⇧3` and `⌥⇧4`) open in the Editor, where you can draw rectangles, arrows, freehand lines, and text, then press `⌘C` or `Return` to copy and save. Highlighter, Markers, Blur, Crop, and History are still to come.
+> **Status:** early development. Area and window screenshots (`⌥⇧3` and `⌥⇧4`) open in the Editor, where you can draw rectangles, arrows, freehand lines, text, highlights, numbered Markers, and Blurs, and crop, then press `⌘C` or `Return` to copy and save. History, text recognition, and recordings are still to come.
 
 ## What it does (v1)
 

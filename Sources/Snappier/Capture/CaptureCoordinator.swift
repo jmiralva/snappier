@@ -250,7 +250,7 @@ final class CaptureCoordinator {
             let scale = companion.map { CGFloat($0.scale) } ?? Self.scale(of: source)
             let capturedAt = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
             let captured = CapturedImage(image: image, scale: scale, capturedAt: capturedAt)
-            await edit(captured, saved: SavedOriginal(url: url, pngData: pngData), annotations: companion?.annotations ?? [])
+            await edit(captured, saved: SavedOriginal(url: url, pngData: pngData), annotations: companion?.annotations ?? [], crop: companion?.crop)
         } catch {
             Log.editor.error("Could not open \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             showFailureAlert(title: "Couldn't open the screenshot", error: error)
@@ -266,12 +266,12 @@ final class CaptureCoordinator {
 
     /// Opens the Editor. `⌘C`/`Return` copies the Rendered image, replaces
     /// the saved PNG with it, and writes the Companion file.
-    private func edit(_ captured: CapturedImage, saved: SavedOriginal?, annotations: [Annotation] = []) async {
-        let editor = EditorController(captured: captured, annotations: annotations)
-        guard case .finished(let rendered, let annotations) = await editor.run() else { return }
+    private func edit(_ captured: CapturedImage, saved: SavedOriginal?, annotations: [Annotation] = [], crop: CGRect? = nil) async {
+        let editor = EditorController(captured: captured, annotations: annotations, crop: crop)
+        guard case .finished(let rendered, let annotations, let crop) = await editor.run() else { return }
         let library = library
         do {
-            let pngData = try await Self.encodeRendered(rendered, annotations: annotations, original: saved, library: library)
+            let pngData = try await Self.encodeRendered(rendered, annotations: annotations, crop: crop, original: saved, library: library)
             if Clipboard.copyImage(pngData: pngData) {
                 Toast.show("Copied", below: statusItem)
             } else {
@@ -288,11 +288,12 @@ final class CaptureCoordinator {
 
     /// Encodes the Rendered image, writes it over the saved Original, and
     /// writes the Companion file with the Original and its Annotations.
-    /// With no Annotations, the saved Original already is the Rendered image.
+    /// With no Annotations and no Crop, the saved Original already is the Rendered image.
     @concurrent
     private nonisolated static func encodeRendered(
         _ rendered: CapturedImage,
         annotations: [Annotation],
+        crop: CGRect?,
         original: SavedOriginal?,
         library: Library
     ) async throws -> Data {
@@ -303,7 +304,7 @@ final class CaptureCoordinator {
             _ = try library.saveScreenshot(pngData, capturedAt: rendered.capturedAt)
             return pngData
         }
-        if annotations.isEmpty {
+        if annotations.isEmpty && crop == nil {
             // Re-editing that removed every Annotation: the PNG on disk still
             // shows the old ones, so put the Original back.
             let companionURL = CompanionFile.url(for: original.url)
@@ -313,7 +314,7 @@ final class CaptureCoordinator {
             }
             return pngData
         }
-        try CompanionFile(originalPNG: original.pngData, scale: Double(rendered.scale), annotations: annotations)
+        try CompanionFile(originalPNG: original.pngData, scale: Double(rendered.scale), annotations: annotations, crop: crop)
             .write(for: original.url)
         try library.replaceRendered(pngData, at: original.url)
         Log.editor.info("Saved Rendered image with \(annotations.count, privacy: .public) Annotation(s) to \(original.url.path, privacy: .public)")
