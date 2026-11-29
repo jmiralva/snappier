@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import KeyboardShortcuts
 import SnappierCore
 
 /// History: the panel that drops from the menu bar icon, with capture
@@ -36,6 +37,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     private lazy var watcher = LibraryWatcher(folder: library.folder) { [weak self] in self?.reload() }
 
     private var panel: HistoryPanel?
+    private var captureButtons: [(button: NSButton, title: String, shortcut: KeyboardShortcuts.Name)] = []
     private let grid = HistoryGridView()
     private let scrollView = NSScrollView()
     private let countLabel = NSTextField(labelWithString: "")
@@ -77,6 +79,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         self.panel = panel
         try? library.ensureFolderExists()
         searchField.stringValue = ""
+        updateShortcutHints()
         reload()
         position(panel)
         panel.orderFrontRegardless()
@@ -96,6 +99,14 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         watcher.stop()
         removeDismissMonitors()
         Log.history.info("History closed")
+    }
+
+    /// Shortcuts can change in Settings, so hints are refreshed on every open.
+    private func updateShortcutHints() {
+        searchField.placeholderString = KeymapStore.history.combo(for: .find).map { "Search text in captures (\($0.displayString))" } ?? "Search text in captures"
+        for item in captureButtons {
+            item.button.toolTip = Shortcuts.displayString(for: item.shortcut).map { "\(item.title) (\($0))" } ?? item.title
+        }
     }
 
     @objc private func openSettings() {
@@ -198,11 +209,11 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         panel.contentView = background
 
         let buttons = NSStackView(views: [
-            captureButton("Area", symbol: "rectangle.dashed", action: #selector(captureArea)),
-            captureButton("Window", symbol: "macwindow", action: #selector(captureWindow)),
-            captureButton("Full screen", symbol: "display", action: #selector(captureFullScreen)),
-            captureButton("Record", symbol: "record.circle", action: #selector(recordArea)),
-            captureButton("Text", symbol: "text.viewfinder", action: #selector(captureText)),
+            captureButton("Area", symbol: "rectangle.dashed", action: #selector(captureArea), shortcut: .captureArea),
+            captureButton("Window", symbol: "macwindow", action: #selector(captureWindow), shortcut: .captureWindow),
+            captureButton("Full screen", symbol: "display", action: #selector(captureFullScreen), shortcut: .captureFullScreen),
+            captureButton("Record", symbol: "record.circle", action: #selector(recordArea), shortcut: .recordArea),
+            captureButton("Text", symbol: "text.viewfinder", action: #selector(captureText), shortcut: .captureText),
         ])
         buttons.orientation = .horizontal
         buttons.distribution = .fillEqually
@@ -210,7 +221,6 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         buttons.identifier = NSUserInterfaceItemIdentifier("buttons")
         background.addSubview(buttons)
 
-        searchField.placeholderString = KeymapStore.history.combo(for: .find).map { "Search text in captures (\($0.displayString))" } ?? "Search text in captures"
         searchField.delegate = self
         searchField.sendsSearchStringImmediately = true
         searchField.controlSize = .regular
@@ -258,7 +268,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         return panel
     }
 
-    private func captureButton(_ title: String, symbol: String, action: Selector) -> NSButton {
+    private func captureButton(_ title: String, symbol: String, action: Selector, shortcut: KeyboardShortcuts.Name) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 16, weight: .regular)) ?? NSImage()
         let button = HoverButton(title: title, image: image, target: self, action: action)
@@ -266,6 +276,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         button.isBordered = false
         button.font = .systemFont(ofSize: 11)
         button.contentTintColor = .labelColor
+        captureButtons.append((button, title, shortcut))
         return button
     }
 

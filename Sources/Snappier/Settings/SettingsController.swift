@@ -10,6 +10,7 @@ import SwiftUI
 final class SettingsController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private let model: SettingsModel
+    private let shortcuts = ShortcutsModel()
 
     init(onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
         let model = SettingsModel(onLibraryFolderChange: onLibraryFolderChange)
@@ -19,6 +20,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         model.onLayoutChange = { [weak self] in
             DispatchQueue.main.async { self?.fitToContent() }
         }
+        shortcuts.onLayoutChange = model.onLayoutChange
     }
 
     var isOpen: Bool { panel?.isVisible == true }
@@ -39,10 +41,16 @@ final class SettingsController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
+    /// Leaving Settings ends any shortcut recording, so global shortcuts
+    /// don't stay paused while the person is elsewhere.
+    func windowDidResignKey(_ notification: Notification) {
+        panel?.makeFirstResponder(nil)
+    }
+
     /// Resizes the window to its content, keeping the top edge in place.
     private func fitToContent() {
         guard let panel, let hosting = panel.contentViewController as? NSHostingController<SettingsView> else { return }
-        let size = hosting.sizeThatFits(in: NSSize(width: 480, height: 10_000))
+        let size = hosting.sizeThatFits(in: NSSize(width: SettingsView.width, height: 10_000))
         guard size.height > 0, size != panel.contentLayoutRect.size else { return }
         let top = panel.frame.maxY
         panel.setContentSize(size)
@@ -55,11 +63,30 @@ final class SettingsController: NSObject, NSWindowDelegate {
         Log.app.info("Settings: folder=\(self.model.libraryPath, privacy: .public) shutter=\(self.model.shutterSound, privacy: .public) login=\(self.model.launchAtLogin, privacy: .public) mic=\(self.model.microphoneID, privacy: .public) mics=\(self.model.microphones.map(\.name).joined(separator: "|"), privacy: .public)")
     }
 
+    /// For the debug bridge: Settings › Shortcuts.
+    func debugShortcuts(_ info: [String: String]) {
+        let row = info["row"] ?? ""
+        switch info["action"] {
+        case "record":
+            guard let event = DebugBridge.keyEvent(info, window: panel) else { return }
+            shortcuts.record(event, for: row)
+        case "replace": shortcuts.replace(row)
+        case "anyway": shortcuts.saveAnyway(row)
+        case "cancel": shortcuts.dismissNotice(row)
+        case "clear": shortcuts.clear(row)
+        case "reset": shortcuts.reset(row)
+        case "resetAll": shortcuts.resetAll()
+        default: break
+        }
+        Log.app.info("Shortcuts: \(self.shortcuts.debugState(), privacy: .public)")
+    }
+
     /// For the debug bridge: sets a value as if the control were used.
     func debugSet(_ info: [String: String]) {
         if let value = info["shutter"] { model.shutterSound = value == "1" }
         if let path = info["folder"] { model.setLibraryFolder(path == "default" ? Library.defaultFolder : URL(fileURLWithPath: path)) }
         if let mic = info["mic"] { model.microphoneID = mic }
+        if let tab = info["tab"].flatMap(SettingsTab.init(rawValue:)) { model.tab = tab }
         fitToContent()
         if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {
             panel?.setFrameTopLeftPoint(NSPoint(x: x, y: y))
@@ -81,7 +108,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         panel.level = .floating
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
-        let hosting = NSHostingController(rootView: SettingsView(model: model))
+        let hosting = NSHostingController(rootView: SettingsView(model: model, shortcuts: shortcuts))
         hosting.sizingOptions = [.preferredContentSize]
         panel.contentViewController = hosting
         return panel
@@ -92,11 +119,30 @@ final class SettingsController: NSObject, NSWindowDelegate {
 private final class SettingsPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
+    override func orderOut(_ sender: Any?) {
+        makeFirstResponder(nil)
+        super.orderOut(sender)
+    }
+
     override func cancelOperation(_ sender: Any?) {
         orderOut(nil)
     }
 
+    override func keyDown(with event: NSEvent) {
+        // Esc while recording cancels the recording, not the window.
+        if event.keyCode == 53, let recorder = firstResponder as? ShortcutRecorderField, recorder.isRecording {
+            recorder.keyDown(with: event)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // A shortcut being recorded gets every key, ⌘W included.
+        if let recorder = firstResponder as? ShortcutRecorderField, recorder.isRecording {
+            recorder.keyDown(with: event)
+            return true
+        }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
             orderOut(nil)
             return true
@@ -116,6 +162,10 @@ final class SettingsModel: ObservableObject {
     private let onLibraryFolderChange: @MainActor (URL) -> Void
 
     var onLayoutChange: (@MainActor () -> Void)?
+
+    @Published var tab = SettingsTab.general {
+        didSet { if oldValue != tab { onLayoutChange?() } }
+    }
 
     @Published private(set) var libraryPath = ""
     @Published private(set) var isDefaultFolder = true {
@@ -210,7 +260,36 @@ final class SettingsModel: ObservableObject {
     }
 }
 
+enum SettingsTab: String, CaseIterable {
+    case general, shortcuts
+}
+
 struct SettingsView: View {
+    static let width: CGFloat = 520
+    @ObservedObject var model: SettingsModel
+    let shortcuts: ShortcutsModel
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Picker("", selection: $model.tab) {
+                Text("General").tag(SettingsTab.general)
+                Text("Shortcuts").tag(SettingsTab.shortcuts)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            switch model.tab {
+            case .general: GeneralSettingsView(model: model)
+            case .shortcuts: ShortcutsSettingsView(model: shortcuts)
+            }
+        }
+        .padding(20)
+        .frame(width: Self.width, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct GeneralSettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -264,9 +343,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(20)
-        .frame(width: 480, alignment: .topLeading)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 

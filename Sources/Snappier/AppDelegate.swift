@@ -52,6 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let coordinator = self?.captureCoordinator else { return }
                 Task { await coordinator.captureAreaInLastMode() }
             },
+            onCaptureFullScreen: onCaptureFullScreen,
+            onOpenHistory: { [weak self] in
+                guard let self, self.captureCoordinator?.isRecordingActive != true else { return }
+                self.historyController?.toggle()
+            },
             onStopRecording: onStopRecording
         )
         self.statusItemController = statusItemController
@@ -144,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: settingsController?.logDebugState()
                 }
             },
+            "shortcuts": { [weak settingsController] info in settingsController?.debugShortcuts(info) },
             "about": { [weak self] info in
                 self?.aboutController.open()
                 if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {

@@ -85,6 +85,10 @@ final class DebugBridge {
         guard let window = targetWindow else { return Log.app.error("No window to click") }
         let p = point(info["x"], info["y"], in: window)
         let count = Int(info["count"] ?? "1") ?? 1
+        if let content = window.contentView {
+            let hit = content.hitTest(content.convert(p, from: nil))
+            Log.app.info("Click hits \(hit.map { String(describing: Swift.type(of: $0)) } ?? "nothing", privacy: .public)")
+        }
         for n in 1...max(count, 1) {
             mouse(.leftMouseDown, at: p, in: window, clickCount: n)
             mouse(.leftMouseUp, at: p, in: window, clickCount: n)
@@ -139,6 +143,24 @@ final class DebugBridge {
             ) else { continue }
             NSApp.sendEvent(event)
         }
+    }
+
+    /// A keyDown event from `chars`, `keyCode`, and `mods`, for handlers that
+    /// take an event directly.
+    static func keyEvent(_ info: [String: String], window: NSWindow?) -> NSEvent? {
+        let chars = info["chars"] ?? ""
+        var flags: NSEvent.ModifierFlags = []
+        let mods = (info["mods"] ?? "").split(separator: ",")
+        if mods.contains("cmd") { flags.insert(.command) }
+        if mods.contains("shift") { flags.insert(.shift) }
+        if mods.contains("opt") { flags.insert(.option) }
+        if mods.contains("ctrl") { flags.insert(.control) }
+        return NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
+            context: nil, characters: chars, charactersIgnoringModifiers: chars,
+            isARepeat: false, keyCode: UInt16(info["keyCode"] ?? "") ?? 0
+        )
     }
 
     private func type(_ info: [String: String]) {

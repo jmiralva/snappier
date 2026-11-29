@@ -75,18 +75,54 @@ extension KeyCombo {
     }
 }
 
-/// The shortcut store for in-app keys. M9 makes these user-editable; until
-/// then it serves the defaults. Everything reads keys from here.
+/// The shortcut store for in-app keys: the defaults plus whatever the
+/// person changed in Settings, saved in UserDefaults. Everything reads keys
+/// from here when it needs them, so changes apply without a relaunch.
 @MainActor
 enum KeymapStore {
-    static var editor = Keymap<EditorAction>.editorDefaults
-    static var history = Keymap<HistoryAction>.historyDefaults
-    static var overlay = Keymap<OverlayAction>.overlayDefaults
+    static let didChange = Notification.Name("KeymapStoreDidChange")
+
+    private static let editorKey = "keymap.editor"
+    private static let historyKey = "keymap.history"
+    private static let overlayKey = "keymap.overlay"
+
+    private(set) static var editor = load(editorKey, defaults: .editorDefaults)
+    private(set) static var history = load(historyKey, defaults: .historyDefaults)
+    private(set) static var overlay = load(overlayKey, defaults: .overlayDefaults)
+
+    static func setEditor(_ keymap: Keymap<EditorAction>) {
+        editor = keymap
+        save(keymap, defaults: .editorDefaults, key: editorKey)
+    }
+
+    static func setHistory(_ keymap: Keymap<HistoryAction>) {
+        history = keymap
+        save(keymap, defaults: .historyDefaults, key: historyKey)
+    }
+
+    static func setOverlay(_ keymap: Keymap<OverlayAction>) {
+        overlay = keymap
+        save(keymap, defaults: .overlayDefaults, key: overlayKey)
+    }
 
     /// "Rectangle (R)", or just the title when the action has no key.
     static func tooltip(_ title: String, for action: EditorAction) -> String {
         guard let combo = editor.combo(for: action) else { return title }
         return "\(title) (\(combo.displayString))"
+    }
+
+    private static func load<A>(_ key: String, defaults: Keymap<A>) -> Keymap<A> where A: RawRepresentable<String> & CaseIterable {
+        Keymap.restoring(KeymapCoding.decode(UserDefaults.standard.data(forKey: key)), over: defaults)
+    }
+
+    private static func save<A>(_ keymap: Keymap<A>, defaults: Keymap<A>, key: String) where A: RawRepresentable<String> & CaseIterable {
+        let overrides = keymap.overrides(relativeTo: defaults)
+        if overrides.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            UserDefaults.standard.set(KeymapCoding.encode(overrides), forKey: key)
+        }
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
 }
 
