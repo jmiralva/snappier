@@ -181,6 +181,9 @@ final class SettingsModel: ObservableObject {
         openPanel.message = "Choose where Snappier saves captures."
         openPanel.directoryURL = preferences.libraryFolder
         NSApp.activate()
+        // Above the floating Settings window and other apps, even if
+        // Snappier isn't active.
+        openPanel.level = .modalPanel
         guard openPanel.runModal() == .OK, let url = openPanel.url else { return }
         setLibraryFolder(url)
     }

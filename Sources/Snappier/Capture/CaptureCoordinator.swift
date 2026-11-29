@@ -481,13 +481,30 @@ final class CaptureCoordinator {
         return (url, pngData)
     }
 
+    /// Folder problems name the Library folder rather than the hidden file
+    /// Snappier was writing, and point to Settings.
+    private static func explanation(for error: Error, library: Library) -> String {
+        let folder = (library.folder.path as NSString).abbreviatingWithTildeInPath
+        switch (error as? CocoaError)?.code {
+        case .fileWriteNoPermission?, .fileWriteVolumeReadOnly?:
+            return "Snappier can't write to \(folder). Choose another Library folder in Settings, or check the folder's permissions in Finder."
+        case .fileWriteOutOfSpace?:
+            return "The disk with \(folder) is full. Free some space and try again."
+        case .fileNoSuchFile?, .fileWriteInvalidFileName?:
+            return "Snappier can't save to \(folder). If it's on a disk that was disconnected, reconnect it or choose another Library folder in Settings."
+        default:
+            return error.localizedDescription
+        }
+    }
+
     fileprivate func showFailureAlert(title: String, error: Error) {
         let previousApp = NSRunningApplication.frontmostOtherThanSnappier()
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = error.localizedDescription
-        alert.runModal()
+        alert.informativeText = Self.explanation(for: error, library: library)
+        Log.capture.info("Alert: \(title, privacy: .public): \(alert.informativeText, privacy: .public)")
+        alert.runModalInFront()
         previousApp?.reactivate()
     }
 }

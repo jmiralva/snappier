@@ -20,3 +20,17 @@ extension NSRunningApplication {
         }
     }
 }
+
+extension NSAlert {
+    /// Runs the alert above other apps' windows. macOS often refuses to
+    /// activate Snappier, and an alert left behind another app's window
+    /// would block every capture until someone found it.
+    @MainActor
+    @discardableResult
+    func runModalInFront() -> NSApplication.ModalResponse {
+        window.level = .modalPanel
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        window.orderFrontRegardless()
+        return runModal()
+    }
+}
