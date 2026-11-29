@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SnappierCore
 
 /// Runs a screenshot from start to finish: permission, capture, shutter sound,
@@ -35,12 +36,36 @@ final class CaptureCoordinator {
         }
     }
 
-    private let library: Library
+    /// Replaced when the Library folder changes in Settings.
+    var library: Library
     private let capturer: ScreenCapturer
     private let statusItem: NSStatusItem
 
     /// True from the moment a capture starts until its last alert or toast is shown.
     private(set) var isCapturing = false
+
+    private enum RecordingState {
+        case idle
+        case countingDown(RecordingIndicator)
+        /// The stream is starting, which waits on any permission prompt.
+        case starting(RecordingIndicator)
+        case recording(RecordingSession, RecordingIndicator, startedAt: Date, cap: Task<Void, Never>)
+        case stopping
+    }
+
+    private var recordingState = RecordingState.idle
+
+    /// A stop arrived while the stream was starting; honored once it starts.
+    private var stopRequestedWhileStarting = false
+
+    /// A Recording is counting down, running, or being saved.
+    var isRecordingActive: Bool {
+        if case .idle = recordingState { false } else { true }
+    }
+
+    /// Called with true when a Recording starts and false once it has stopped,
+    /// so the menu bar icon and the stop shortcut can follow.
+    var onRecordingChange: (@MainActor (Bool) -> Void)?
 
     init(library: Library, capturer: ScreenCapturer, statusItem: NSStatusItem) {
         self.library = library
@@ -65,28 +90,98 @@ final class CaptureCoordinator {
 
     /// Freezes every display under the Overlay and captures the Selection,
     /// or the whole display on `Space`.
-    func captureArea() async {
+    /// `kind` is the mode the Overlay opens in; `S` and `V` switch it there.
+    /// A Recording starts after the Overlay closes.
+    func captureArea(startingAs kind: CaptureKind = .screenshot) async {
+        guard !isRecordingActive || kind == .screenshot else { return await stopRecording() }
+        var target: RecordTarget?
         await run {
-            let displays = try await freezeDisplays()
-            let outcome = await OverlayController(displays: displays, mode: .area).run()
+            switch try await selectArea(logName: "Area", startingAs: kind) {
+            case .image(let captured): return captured
+            case .record(let recordTarget): target = recordTarget; return nil
+            case nil: return nil
+            }
+        }
+        if let target { await record(target) }
+    }
+
+    /// The Record area shortcut: starts a Recording, or stops the one running.
+    func toggleRecording() async {
+        if isRecordingActive {
+            await stopRecording()
+        } else {
+            await captureArea(startingAs: .recording)
+        }
+    }
+
+    /// `⌘⇧6`: Area in whichever mode was used last.
+    func captureAreaInLastMode() async {
+        await captureArea(startingAs: Self.lastKind)
+    }
+
+    enum AreaResult {
+        case image(CapturedImage)
+        case record(RecordTarget)
+    }
+
+    struct RecordTarget {
+        let displayID: CGDirectDisplayID
+        /// The display's frame in AppKit global points.
+        let displayFrame: CGRect
+        let scale: CGFloat
+        /// Display-local points, bottom-left origin; nil for the whole display.
+        let localRect: CGRect?
+        let microphone: Bool
+    }
+
+    private static let lastKindKey = "overlay.lastKind"
+    private static let micKey = "overlay.micOn"
+
+    private static var lastKind: CaptureKind {
+        UserDefaults.standard.string(forKey: lastKindKey) == "recording" ? .recording : .screenshot
+    }
+
+    /// The Overlay in Area mode: the Selection, or the whole display on
+    /// `Space`, as a Screenshot or a Recording target; nil when cancelled.
+    /// `startingAs` nil offers Screenshots only (Text capture).
+    private func selectArea(logName: String, startingAs kind: CaptureKind? = nil) async throws -> AreaResult? {
+        let displays = try await freezeDisplays()
+        let defaults = UserDefaults.standard
+        let controller = OverlayController(displays: displays, mode: .area, captureKind: kind, micOn: defaults.bool(forKey: Self.micKey))
+        let outcome = await controller.run()
+        if kind != nil, outcome != .cancelled {
+            defaults.set(controller.captureKind == .recording ? "recording" : "screenshot", forKey: Self.lastKindKey)
+            defaults.set(controller.micOn, forKey: Self.micKey)
+        }
+        if controller.captureKind == .recording {
+            let target: (CGDirectDisplayID, CGRect?)
             switch outcome {
-            case .selection(let displayID, let localRect):
-                guard let frozen = displays.first(where: { $0.displayID == displayID }) else { return nil }
-                let pixels = SelectionGeometry.pixelRect(
-                    forLocal: localRect,
-                    displayHeight: frozen.frame.height,
-                    scale: frozen.captured.scale
-                )
-                Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
-                guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw StageError.cropFailed }
-                return cropped
-            case .wholeDisplay(let displayID):
-                Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
-                return displays.first { $0.displayID == displayID }?.captured
+            case .selection(let displayID, let localRect): target = (displayID, localRect)
+            case .wholeDisplay(let displayID): target = (displayID, nil)
             case .window, .cancelled:
-                Log.capture.info("Area capture cancelled")
+                Log.capture.info("Recording cancelled in the Overlay")
                 return nil
             }
+            guard let frozen = displays.first(where: { $0.displayID == target.0 }) else { return nil }
+            return .record(RecordTarget(displayID: frozen.displayID, displayFrame: frozen.frame, scale: frozen.captured.scale, localRect: target.1, microphone: controller.micOn))
+        }
+        switch outcome {
+        case .selection(let displayID, let localRect):
+            guard let frozen = displays.first(where: { $0.displayID == displayID }) else { return nil }
+            let pixels = SelectionGeometry.pixelRect(
+                forLocal: localRect,
+                displayHeight: frozen.frame.height,
+                scale: frozen.captured.scale
+            )
+            Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
+            guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw StageError.cropFailed }
+            return .image(cropped)
+        case .wholeDisplay(let displayID):
+            Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
+            return displays.first { $0.displayID == displayID }.map { .image($0.captured) }
+        case .window, .cancelled:
+            Log.capture.info("\(logName, privacy: .public) capture cancelled")
+            return nil
         }
     }
 
@@ -180,9 +275,45 @@ final class CaptureCoordinator {
         }
     }
 
+    /// Text capture: select an area in the Overlay, and its text goes to the
+    /// clipboard. Nothing is saved and no Editor opens.
+    func captureText() async {
+        await run(stage: {
+            if case .image(let captured) = try await selectArea(logName: "Text") { return captured }
+            return nil
+        }, then: { [weak self] captured in
+            await self?.copyText(from: captured)
+        })
+    }
+
+    private func copyText(from captured: CapturedImage) async {
+        let text: String
+        do {
+            text = try await TextRecognition.text(in: captured.image, scale: captured.scale)
+        } catch {
+            Log.capture.error("Text recognition failed: \(error.localizedDescription, privacy: .public)")
+            text = ""
+        }
+        guard !text.isEmpty else {
+            Log.capture.info("Text capture: no text found")
+            NSSound.beep()
+            Toast.show("No text found", below: statusItem)
+            return
+        }
+        Log.capture.info("Text capture: copied \(text.count, privacy: .public) characters")
+        Toast.show(Clipboard.copyText(text) ? "Text copied" : "Couldn't copy the text", below: statusItem)
+    }
+
     /// The single entry for every capture mode. `stage` returns the captured
     /// image, or `nil` when the user cancelled.
     private func run(_ stage: @MainActor () async throws -> CapturedImage?) async {
+        await run(stage: stage, then: { [weak self] captured in await self?.finish(captured) })
+    }
+
+    private func run(
+        stage: @MainActor () async throws -> CapturedImage?,
+        then finish: @MainActor (CapturedImage) async -> Void
+    ) async {
         guard !isCapturing else {
             Log.capture.info("Capture ignored: one is already in progress")
             return
@@ -209,21 +340,141 @@ final class CaptureCoordinator {
         await finish(captured)
     }
 
-    /// Plays the shutter, saves, copies, and confirms with a toast.
+    /// Plays the shutter and saves the Original right away, so nothing is
+    /// ever lost, then opens the Editor once this capture's guard is released.
     private func finish(_ captured: CapturedImage) async {
         ShutterSound.play()
+        var saved: SavedOriginal?
         do {
             let (url, pngData) = try await Self.encodeAndSave(captured, to: library)
-            if Clipboard.copyImage(pngData: pngData) {
+            saved = SavedOriginal(url: url, pngData: pngData)
+            Log.capture.info("Saved screenshot (\(captured.image.width, privacy: .public)x\(captured.image.height, privacy: .public) px) to \(url.path, privacy: .public)")
+        } catch {
+            Log.capture.error("Save failed: \(error.localizedDescription, privacy: .public)")
+            // Saving failed: the clipboard is the only copy, so fill it now.
+            if let pngData = ImageEncoding.png(from: captured.image, scale: captured.scale), Clipboard.copyImage(pngData: pngData) {
+                Toast.show("Copied, not saved", below: statusItem)
+            }
+            showFailureAlert(title: "Couldn't save the screenshot", error: error)
+            return
+        }
+        // The Editor can stay open for a while; a new capture may start meanwhile.
+        Task { [weak self] in await self?.edit(captured, saved: saved) }
+    }
+
+    private struct SavedOriginal {
+        let url: URL
+        let pngData: Data
+    }
+
+    /// Opens a Screenshot from the Library in the Editor. With a Companion
+    /// file, its Original and Annotations come back editable; without one,
+    /// the PNG itself is the Original.
+    func editExisting(_ url: URL) async {
+        do {
+            let companion = try CompanionFile.read(for: url)
+            let pngData = try companion?.originalPNG ?? Data(contentsOf: url)
+            guard let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw SaveError.encodingFailed
+            }
+            let scale = companion.map { CGFloat($0.scale) } ?? Self.scale(of: source)
+            let capturedAt = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+            let captured = CapturedImage(image: image, scale: scale, capturedAt: capturedAt)
+            await edit(captured, saved: SavedOriginal(url: url, pngData: pngData), annotations: companion?.annotations ?? [], crop: companion?.crop)
+        } catch {
+            Log.editor.error("Could not open \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            showFailureAlert(title: "Couldn't open the screenshot", error: error)
+        }
+    }
+
+    /// History's `⌘V`: the clipboard image becomes a new Screenshot, saved
+    /// to the Library like a Capture, and opens in the Editor.
+    func pasteFromClipboard() async {
+        guard let data = Clipboard.imageData(),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            Log.history.info("Paste: no image on the clipboard")
+            NSSound.beep()
+            Toast.show("No image to paste", below: statusItem)
+            return
+        }
+        let captured = CapturedImage(image: image, scale: Self.scale(of: source), capturedAt: Date())
+        do {
+            let (url, pngData) = try await Self.encodeAndSave(captured, to: library)
+            Log.history.info("Pasted a \(image.width, privacy: .public)x\(image.height, privacy: .public) image as \(url.lastPathComponent, privacy: .public)")
+            await edit(captured, saved: SavedOriginal(url: url, pngData: pngData))
+        } catch {
+            Log.history.error("Could not save the pasted image: \(error.localizedDescription, privacy: .public)")
+            showFailureAlert(title: "Couldn't save the pasted image", error: error)
+        }
+    }
+
+    /// A PNG's scale from its DPI: 144 DPI is 2x. Defaults to 1.
+    private static func scale(of source: CGImageSource) -> CGFloat {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        guard let dpi = properties?[kCGImagePropertyDPIWidth] as? Double, dpi > 0 else { return 1 }
+        return max(1, (dpi / 72).rounded())
+    }
+
+    /// Opens the Editor. `⌘C`/`Return` copies the Rendered image, replaces
+    /// the saved PNG with it, and writes the Companion file.
+    private func edit(_ captured: CapturedImage, saved: SavedOriginal?, annotations: [Annotation] = [], crop: CGRect? = nil) async {
+        let editor = EditorController(captured: captured, annotations: annotations, crop: crop)
+        editor.showMessage = { [statusItem] message in Toast.show(message, below: statusItem) }
+        guard case .finished(let rendered, let annotations, let crop, let text) = await editor.run() else { return }
+        let library = library
+        do {
+            let pngData = try await Self.encodeRendered(rendered, annotations: annotations, crop: crop, original: saved, library: library)
+            if let text {
+                Toast.show(Clipboard.copyText(text) ? "Text copied" : "Saved, not copied", below: statusItem)
+            } else if Clipboard.copyImage(pngData: pngData) {
                 Toast.show("Copied", below: statusItem)
             } else {
                 Toast.show("Saved, not copied", below: statusItem)
             }
-            Log.capture.info("Saved screenshot (\(captured.image.width, privacy: .public)x\(captured.image.height, privacy: .public) px) to \(url.path, privacy: .public)")
         } catch {
-            Log.capture.error("Save failed: \(error.localizedDescription, privacy: .public)")
+            Log.editor.error("Saving the Rendered image failed: \(error.localizedDescription, privacy: .public)")
+            if let pngData = ImageEncoding.png(from: rendered.image, scale: rendered.scale), Clipboard.copyImage(pngData: pngData) {
+                Toast.show("Copied, not saved", below: statusItem)
+            }
             showFailureAlert(title: "Couldn't save the screenshot", error: error)
         }
+    }
+
+    /// Encodes the Rendered image, writes it over the saved Original, and
+    /// writes the Companion file with the Original and its Annotations.
+    /// With no Annotations and no Crop, the saved Original already is the Rendered image.
+    @concurrent
+    private nonisolated static func encodeRendered(
+        _ rendered: CapturedImage,
+        annotations: [Annotation],
+        crop: CGRect?,
+        original: SavedOriginal?,
+        library: Library
+    ) async throws -> Data {
+        guard let pngData = ImageEncoding.png(from: rendered.image, scale: rendered.scale) else {
+            throw SaveError.encodingFailed
+        }
+        guard let original else {
+            _ = try library.saveScreenshot(pngData, capturedAt: rendered.capturedAt)
+            return pngData
+        }
+        if annotations.isEmpty && crop == nil {
+            // Re-editing that removed every Annotation: the PNG on disk still
+            // shows the old ones, so put the Original back.
+            let companionURL = CompanionFile.url(for: original.url)
+            if FileManager.default.fileExists(atPath: companionURL.path) {
+                try library.replaceRendered(pngData, at: original.url)
+                try FileManager.default.removeItem(at: companionURL)
+            }
+            return pngData
+        }
+        try CompanionFile(originalPNG: original.pngData, scale: Double(rendered.scale), annotations: annotations, crop: crop)
+            .write(for: original.url)
+        try library.replaceRendered(pngData, at: original.url)
+        Log.editor.info("Saved Rendered image with \(annotations.count, privacy: .public) Annotation(s) to \(original.url.path, privacy: .public)")
+        return pngData
     }
 
     /// Encodes and writes the PNG off the main actor.
@@ -236,13 +487,30 @@ final class CaptureCoordinator {
         return (url, pngData)
     }
 
-    private func showFailureAlert(title: String, error: Error) {
+    /// Folder problems name the Library folder rather than the hidden file
+    /// Snappier was writing, and point to Settings.
+    private static func explanation(for error: Error, library: Library) -> String {
+        let folder = (library.folder.path as NSString).abbreviatingWithTildeInPath
+        switch (error as? CocoaError)?.code {
+        case .fileWriteNoPermission?, .fileWriteVolumeReadOnly?:
+            return "Snappier can't write to \(folder). Choose another Library folder in Settings, or check the folder's permissions in Finder."
+        case .fileWriteOutOfSpace?:
+            return "The disk with \(folder) is full. Free some space and try again."
+        case .fileNoSuchFile?, .fileWriteInvalidFileName?:
+            return "Snappier can't save to \(folder). If it's on a disk that was disconnected, reconnect it or choose another Library folder in Settings."
+        default:
+            return error.localizedDescription
+        }
+    }
+
+    fileprivate func showFailureAlert(title: String, error: Error) {
         let previousApp = NSRunningApplication.frontmostOtherThanSnappier()
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = error.localizedDescription
-        alert.runModal()
+        alert.informativeText = Self.explanation(for: error, library: library)
+        Log.capture.info("Alert: \(title, privacy: .public): \(alert.informativeText, privacy: .public)")
+        alert.runModalInFront()
         previousApp?.reactivate()
     }
 }
@@ -294,3 +562,119 @@ private final class ActivationWait {
         continuation.resume()
     }
 }
+
+// MARK: - Recordings
+
+extension CaptureCoordinator {
+    /// Border, countdown, then recording until a stop path or the 5-minute cap.
+    fileprivate func record(_ target: RecordTarget) async {
+        guard case .idle = recordingState else { return }
+        let area = target.localRect.map { $0.offsetBy(dx: target.displayFrame.minX, dy: target.displayFrame.minY) } ?? target.displayFrame
+        let indicator = RecordingIndicator(area: area)
+        recordingState = .countingDown(indicator)
+        onRecordingChange?(true)
+        indicator.showBorder()
+        guard await indicator.countdown(seconds: RecordingRules.countdownSeconds) else {
+            Log.capture.info("Recording cancelled during the countdown")
+            indicator.hide()
+            recordingState = .idle
+            onRecordingChange?(false)
+            return
+        }
+
+        let startedAt = Date()
+        let session: RecordingSession
+        recordingState = .starting(indicator)
+        stopRequestedWhileStarting = false
+        do {
+            session = RecordingSession(outputURL: try library.temporaryURL(for: .recording))
+            session.onUnexpectedStop = { [weak self] _ in
+                Task { await self?.stopRecording() }
+            }
+            let sourceRect = target.localRect.map {
+                RecordingRules.sourceRect(forLocal: $0, displayHeight: target.displayFrame.height, scale: target.scale)
+            }
+            try await session.start(displayID: target.displayID, sourceRect: sourceRect, microphone: target.microphone, microphoneID: Preferences().microphoneID)
+        } catch {
+            Log.capture.error("Recording could not start: \(error.localizedDescription, privacy: .public)")
+            indicator.hide()
+            recordingState = .idle
+            onRecordingChange?(false)
+            if CaptureErrors.isPermissionError(error) {
+                PermissionGate.showAccessNeededAlert()
+            } else {
+                showFailureAlert(title: "Couldn't start the recording", error: error)
+            }
+            return
+        }
+        // Checks can shorten the cap; only honored with the debug bridge on.
+        let debugCap = UserDefaults.standard.bool(forKey: DebugBridge.defaultsKey)
+            ? UserDefaults.standard.double(forKey: "debugRecordingCapSeconds") : 0
+        let capDuration: Duration = debugCap > 0 ? .seconds(debugCap) : RecordingRules.maximumDuration
+        let cap = Task { [weak self] in
+            try? await Task.sleep(for: capDuration)
+            guard !Task.isCancelled else { return }
+            Log.capture.info("Recording reached its time cap")
+            await self?.stopRecording()
+        }
+        recordingState = .recording(session, indicator, startedAt: startedAt, cap: cap)
+        Log.capture.info("Recording started")
+        if stopRequestedWhileStarting {
+            stopRequestedWhileStarting = false
+            Log.capture.info("Stopping the Recording asked for while it started")
+            await stopRecording()
+        }
+    }
+
+    /// Any stop path: `⌘.`, the Record area shortcut, the menu bar icon, the
+    /// cap, or the stream stopping by itself. During the countdown it cancels.
+    func stopRecording() async {
+        switch recordingState {
+        case .idle, .stopping:
+            return
+        case .countingDown(let indicator):
+            indicator.cancelCountdown()
+            return
+        case .starting:
+            stopRequestedWhileStarting = true
+            return
+        case .recording(let session, let indicator, let startedAt, let cap):
+            recordingState = .stopping
+            cap.cancel()
+            var stopError: Error?
+            do {
+                try await session.stop()
+            } catch {
+                stopError = error
+            }
+            indicator.hide()
+            recordingState = .idle
+            onRecordingChange?(false)
+            await saveRecording(session.outputURL, startedAt: startedAt, stopError: stopError)
+        }
+    }
+
+    /// Moves the finished MP4 into the Library and copies the file, so it
+    /// pastes into Slack and the like.
+    private func saveRecording(_ temp: URL, startedAt: Date, stopError: Error?) async {
+        let size = (try? temp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 else {
+            try? FileManager.default.removeItem(at: temp)
+            Log.capture.error("Recording produced no file: \(stopError?.localizedDescription ?? "unknown", privacy: .public)")
+            showFailureAlert(title: "Couldn't save the recording", error: stopError ?? SaveError.encodingFailed)
+            return
+        }
+        do {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: temp.path)
+            // The folder the Recording started in, even if Settings changed it since:
+            // the rename can't cross volumes.
+            let url = try Library(folder: temp.deletingLastPathComponent()).moveIntoPlace(temp, capturedAt: startedAt, kind: .recording)
+            Log.capture.info("Saved recording (\(size, privacy: .public) bytes) to \(url.path, privacy: .public)")
+            Toast.show(Clipboard.copyFile(url) ? "Recording saved" : "Saved, not copied", below: statusItem)
+        } catch {
+            Log.capture.error("Moving the recording into the Library failed: \(error.localizedDescription, privacy: .public)")
+            showFailureAlert(title: "Couldn't save the recording", error: error)
+        }
+    }
+}
+

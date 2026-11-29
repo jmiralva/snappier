@@ -8,6 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let capturer = ScreenCapturer()
     private var statusItemController: StatusItemController?
     private var captureCoordinator: CaptureCoordinator?
+    private var historyController: HistoryController?
+    private var debugBridge: DebugBridge?
+    private var settingsController: SettingsController?
+    private var autoDeleter: AutoDeleter?
+    private let aboutController = AboutController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -26,26 +31,182 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let coordinator = self?.captureCoordinator else { return }
             Task { await coordinator.captureWindow() }
         }
-        let statusItemController = StatusItemController(
+        let onCaptureText: @MainActor () -> Void = { [weak self] in
+            guard let coordinator = self?.captureCoordinator else { return }
+            Task { await coordinator.captureText() }
+        }
+        let statusItemController = StatusItemController()
+        let onRecordArea: @MainActor () -> Void = { [weak self] in
+            guard let coordinator = self?.captureCoordinator else { return }
+            Task { await coordinator.toggleRecording() }
+        }
+        let onStopRecording: @MainActor () -> Void = { [weak self] in
+            guard let coordinator = self?.captureCoordinator else { return }
+            Task { await coordinator.stopRecording() }
+        }
+        Shortcuts.install(
             onCaptureArea: onCaptureArea,
             onCaptureWindow: onCaptureWindow,
-            onCaptureFullScreen: onCaptureFullScreen
+            onCaptureText: onCaptureText,
+            onRecordArea: onRecordArea,
+            onCaptureAreaLastMode: { [weak self] in
+                guard let coordinator = self?.captureCoordinator else { return }
+                Task { await coordinator.captureAreaInLastMode() }
+            },
+            onCaptureFullScreen: onCaptureFullScreen,
+            onOpenHistory: { [weak self] in
+                guard let self, self.captureCoordinator?.isRecordingActive != true else { return }
+                self.historyController?.toggle()
+            },
+            onStopRecording: onStopRecording
         )
-        Shortcuts.install(onCaptureArea: onCaptureArea, onCaptureWindow: onCaptureWindow)
         self.statusItemController = statusItemController
+        let library = Library(folder: Preferences().libraryFolder)
         captureCoordinator = CaptureCoordinator(
-            library: Library(),
+            library: library,
             capturer: capturer,
             statusItem: statusItemController.statusItem
         )
+        let textIndexer = TextIndexer()
+        let historyController = HistoryController(
+            library: library,
+            statusItem: statusItemController.statusItem,
+            indexer: textIndexer,
+            actions: .init(
+                captureArea: onCaptureArea,
+                captureWindow: onCaptureWindow,
+                captureFullScreen: onCaptureFullScreen,
+                captureText: onCaptureText,
+                recordArea: onRecordArea,
+                edit: { [weak self] url in
+                    guard let coordinator = self?.captureCoordinator else { return }
+                    Task { await coordinator.editExisting(url) }
+                },
+                pasteImage: { [weak self] in
+                    guard let coordinator = self?.captureCoordinator else { return }
+                    Task { await coordinator.pasteFromClipboard() }
+                },
+                openSettings: { [weak self] in self?.settingsController?.open() }
+            )
+        )
+        self.historyController = historyController
+        let autoDeleter = AutoDeleter(library: library)
+        autoDeleter.onSweep = { [weak self, weak historyController] in
+            guard let self, let library = self.autoDeleter?.library else { return }
+            textIndexer.update(with: library.items())
+            if historyController?.isOpen == true { historyController?.reload() }
+        }
+        self.autoDeleter = autoDeleter
+        let settingsController = SettingsController(autoDeleter: autoDeleter) { [weak self] folder in
+            self?.libraryFolderDidChange(to: folder)
+        }
+        self.settingsController = settingsController
+        statusItemController.onOpenSettings = { [weak settingsController] in settingsController?.open() }
+        statusItemController.onOpenAbout = { [weak self] in self?.aboutController.open() }
+        statusItemController.onClick = { [weak self, weak historyController] in
+            // While recording, the icon is a stop button.
+            if let coordinator = self?.captureCoordinator, coordinator.isRecordingActive {
+                Task { await coordinator.stopRecording() }
+            } else {
+                historyController?.toggle()
+            }
+        }
+        captureCoordinator?.onRecordingChange = { [weak statusItemController, weak historyController] recording in
+            statusItemController?.setRecording(recording)
+            Shortcuts.setStopRecordingEnabled(recording)
+            if recording { historyController?.close() }
+        }
+        Self.removeOrphanedCompanionFiles(in: library)
+        Self.removeStaleTemporaryFiles(in: library)
+        autoDeleter.start()
+        // Catch up on text from Captures made while Snappier wasn't running.
+        textIndexer.update(with: library.items())
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(screenParametersDidChange),
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        debugBridge = DebugBridge(handlers: [
+            "captureArea": { _ in onCaptureArea() },
+            "captureWindow": { _ in onCaptureWindow() },
+            "captureFullScreen": { _ in onCaptureFullScreen() },
+            "captureText": { _ in onCaptureText() },
+            "record": { _ in onRecordArea() },
+            "stopRecording": { _ in onStopRecording() },
+            "historySearch": { [weak historyController] info in historyController?.debugSearch(info["text"] ?? "") },
+            "edit": { [weak self] info in
+                guard let path = info["path"], let coordinator = self?.captureCoordinator else { return }
+                Task { await coordinator.editExisting(URL(fileURLWithPath: path)) }
+            },
+            "history": { [weak historyController] info in
+                switch info["action"] {
+                case "open": historyController?.open()
+                case "close": historyController?.close()
+                case "scroll": historyController?.debugScroll(toY: info["y"].flatMap(Double.init).map { CGFloat($0) })
+                default: historyController?.toggle()
+                }
+            },
+            "historyState": { [weak historyController] _ in historyController?.logDebugState() },
+            "historyMenu": { [weak historyController] info in historyController?.debugContextMenu(pick: info["pick"]) },
+            "statusMenu": { [weak statusItemController] _ in statusItemController?.logMenuForDebug() },
+            "settings": { [weak settingsController] info in
+                switch info["action"] {
+                case "open": settingsController?.open()
+                case "close": settingsController?.close()
+                case "set": settingsController?.debugSet(info)
+                default: settingsController?.logDebugState()
+                }
+            },
+            "shortcuts": { [weak settingsController] info in settingsController?.debugShortcuts(info) },
+            "autoDeleteSweep": { [weak self] _ in self?.autoDeleter?.sweep() },
+            "about": { [weak self] info in
+                self?.aboutController.open()
+                if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {
+                    self?.aboutController.debugMove(topLeft: NSPoint(x: x, y: y))
+                }
+            },
+        ])
+        debugBridge?.startIfEnabled()
         applyDefaultLoginItemOnce()
         Task { [capturer] in await capturer.warmUp() }
+    }
+
+    /// Points everything that reads or writes Captures at the new folder.
+    private func libraryFolderDidChange(to folder: URL) {
+        let library = Library(folder: folder)
+        captureCoordinator?.library = library
+        historyController?.setLibrary(library)
+        autoDeleter?.library = library
+        autoDeleter?.sweep()
+        Self.removeOrphanedCompanionFiles(in: library)
+        Self.removeStaleTemporaryFiles(in: library)
+    }
+
+    /// Hidden files left by a save that was interrupted (Snappier quit or
+    /// crashed mid-write). A day old means no save can still be using them.
+    private static func removeStaleTemporaryFiles(in library: Library) {
+        for url in library.staleTemporaryFiles() {
+            do {
+                try FileManager.default.removeItem(at: url)
+                Log.history.info("Removed stale temporary file \(url.lastPathComponent, privacy: .public)")
+            } catch {
+                Log.history.error("Could not remove \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Companion files whose Rendered image was deleted or moved in Finder
+    /// would never be cleaned up otherwise.
+    private static func removeOrphanedCompanionFiles(in library: Library) {
+        for url in library.orphanedCompanionFiles() {
+            do {
+                try FileManager.default.removeItem(at: url)
+                Log.history.info("Removed orphaned Companion file \(url.lastPathComponent, privacy: .public)")
+            } catch {
+                Log.history.error("Could not remove \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Displays were added, removed, or rearranged: the cached shareable

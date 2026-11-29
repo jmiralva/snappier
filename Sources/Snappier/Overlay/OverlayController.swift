@@ -33,9 +33,20 @@ final class OverlayController: OverlayViewDelegate {
     private var hasStarted = false
     private var hasFinished = false
 
-    init(displays: [FrozenDisplay], mode: OverlayMode) {
+    /// Screenshot or Recording, switched with `S` and `V`. Read it after `run()`.
+    private(set) var captureKind: CaptureKind
+    /// Whether a Recording takes the mic, toggled with `M`.
+    private(set) var micOn: Bool
+    /// False for Window and Text capture, which only take Screenshots.
+    private let canRecord: Bool
+
+    /// `captureKind` nil: Screenshots only, with no mode pill.
+    init(displays: [FrozenDisplay], mode: OverlayMode, captureKind: CaptureKind? = nil, micOn: Bool = false) {
         self.displays = displays
         self.mode = mode
+        self.captureKind = captureKind ?? .screenshot
+        self.micOn = micOn
+        canRecord = captureKind != nil
         if case .window(let windows) = mode {
             hoverableWindows = windows
         } else {
@@ -65,6 +76,7 @@ final class OverlayController: OverlayViewDelegate {
         previousApp = NSRunningApplication.frontmostOtherThanSnappier()
 
         windows = displays.map { OverlayWindow(frozen: $0, mode: mode, delegate: self) }
+        updatePills()
         for window in windows {
             window.orderFrontRegardless()
         }
@@ -209,7 +221,39 @@ final class OverlayController: OverlayViewDelegate {
         windows = []
     }
 
+    private func updatePills() {
+        let keys = KeymapStore.overlay
+        let content = canRecord ? OverlayPillLayer.Content(
+            isRecording: captureKind == .recording,
+            micOn: micOn,
+            screenshotKey: keys.combo(for: .screenshotMode)?.displayString,
+            recordingKey: keys.combo(for: .recordingMode)?.displayString,
+            micKey: keys.combo(for: .toggleMic)?.displayString
+        ) : nil
+        for window in windows {
+            window.overlayView.pill = content
+        }
+    }
+
     // MARK: - OverlayViewDelegate
+
+    func overlayView(_ view: OverlayView, perform action: OverlayAction) {
+        guard canRecord else { return }
+        switch action {
+        case .screenshotMode: captureKind = .screenshot
+        case .recordingMode: captureKind = .recording
+        case .toggleMic:
+            // From Screenshot mode, M means "record with the mic".
+            if captureKind == .recording {
+                micOn.toggle()
+            } else {
+                captureKind = .recording
+                micOn = true
+            }
+        case .wholeDisplay: return
+        }
+        updatePills()
+    }
 
     func overlayView(_ view: OverlayView, didSelect localRect: CGRect) {
         finish(.selection(displayID: view.frozen.displayID, localRect: localRect))

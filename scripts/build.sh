@@ -17,6 +17,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Snappier"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # SwiftPM resource bundles (e.g. KeyboardShortcuts) must sit in Contents/Resources:
 # the generated Bundle.module looks there first and has no .build fallback.
@@ -31,7 +32,12 @@ if grep -qi keyboardshortcuts Package.resolved \
     exit 1
 fi
 
-SHA1="$(security find-identity -p codesigning | awk "/$IDENTITY/{print \$2; exit}")"
+if ! identities="$(security find-identity -p codesigning 2>&1)"; then
+    echo "Could not list code-signing identities: $identities" >&2
+    echo "If your login Keychain is locked, unlock it (Keychain Access) and try again." >&2
+    exit 1
+fi
+SHA1="$(awk "/$IDENTITY/{print \$2; exit}" <<<"$identities")"
 if [[ -z "$SHA1" ]]; then
     echo "No \"$IDENTITY\" identity found. Run scripts/setup-signing.sh first." >&2
     exit 1
@@ -51,6 +57,8 @@ if ! output="$(codesign --force --timestamp=none -s "$SHA1" -i "$BUNDLE_ID" "$AP
         echo >&2
         echo "    security add-trusted-cert -p codeSign \"$CER\"" >&2
         echo >&2
+        echo "The same error appears if the login Keychain is locked or a Keychain" >&2
+        echo "prompt was answered with Deny: unlock the Keychain or choose Always Allow." >&2
     fi
     exit 1
 fi

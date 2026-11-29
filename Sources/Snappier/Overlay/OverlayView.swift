@@ -20,6 +20,8 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewDidMoveCursor(_ view: OverlayView)
     /// Window mode: a click ended in this view.
     func overlayViewDidClick(_ view: OverlayView)
+    /// `S`, `V`, or `M`: switch between Screenshot and Recording, or toggle the mic.
+    func overlayView(_ view: OverlayView, perform action: OverlayAction)
 }
 
 /// Shows one display's frozen image, dimmed except for the Selection (Area)
@@ -37,7 +39,6 @@ final class OverlayView: NSView {
 
     private enum KeyCode {
         static let escape: UInt16 = 53
-        static let space: UInt16 = 49
     }
 
     let frozen: FrozenDisplay
@@ -49,6 +50,17 @@ final class OverlayView: NSView {
     private let borderLayer = CAShapeLayer()
     private let magnifierLayer: MagnifierLayer
     private let readoutLayer: SizeReadoutLayer
+    private let pillLayer = OverlayPillLayer()
+
+    /// The mode pill's content: "Screenshot", or "Recording" with the mic
+    /// state. `nil` hides it (Window and Text capture have no modes).
+    var pill: OverlayPillLayer.Content? {
+        didSet {
+            guard pill != oldValue else { return }
+            pillLayer.content = pill
+            updatePaths()
+        }
+    }
 
     /// Where the current drag began, clamped to the view. `nil` outside a drag.
     private var dragStart: CGPoint?
@@ -107,7 +119,9 @@ final class OverlayView: NSView {
         magnifierLayer.isHidden = true
         readoutLayer.isHidden = true
 
-        for sublayer in [imageLayer, dimLayer, borderLayer, magnifierLayer, readoutLayer] {
+        pillLayer.contentsScale = scale
+        pillLayer.isHidden = true
+        for sublayer in [imageLayer, dimLayer, borderLayer, pillLayer, magnifierLayer, readoutLayer] {
             layer?.addSublayer(sublayer)
         }
         layoutLayers()
@@ -177,6 +191,29 @@ final class OverlayView: NSView {
             borderLayer.path = nil
         }
         dimLayer.path = dimPath
+        placePill()
+    }
+
+    /// Above the Selection while dragging, otherwise near the top of the display.
+    private func placePill() {
+        guard pill != nil else {
+            pillLayer.isHidden = true
+            return
+        }
+        pillLayer.isHidden = false
+        let size = pillLayer.preferredFrameSize()
+        var origin: CGPoint
+        if let selection, !selection.isEmpty {
+            origin = CGPoint(x: selection.midX - size.width / 2, y: selection.maxY + 10)
+            if origin.y + size.height > bounds.maxY - 4 {
+                // No room above: tuck it inside the top edge.
+                origin.y = selection.maxY - size.height - 10
+            }
+        } else {
+            origin = CGPoint(x: bounds.midX - size.width / 2, y: bounds.maxY - size.height - 48)
+        }
+        origin.x = min(max(origin.x, bounds.minX + 8), bounds.maxX - size.width - 8)
+        pillLayer.frame = CGRect(origin: origin, size: size).integral
     }
 
     /// Window mode: cuts this display's part of the hovered window out of the
@@ -381,15 +418,19 @@ final class OverlayView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// Handles `Esc` and `Space` and swallows every other key, so nothing beeps.
+    /// Handles `Esc` and the Overlay keymap, and swallows every other key,
+    /// so nothing beeps.
     override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case KeyCode.escape:
+        if event.keyCode == KeyCode.escape {
             delegate?.overlayViewDidCancel(self)
-        case KeyCode.space where isAreaMode:
-            delegate?.overlayViewDidRequestWholeDisplay(self)
-        default:
-            break
+            return
+        }
+        guard let action = KeymapStore.overlay.action(for: KeyCombo(event: event)) else { return }
+        switch action {
+        case .wholeDisplay:
+            if isAreaMode { delegate?.overlayViewDidRequestWholeDisplay(self) }
+        case .screenshotMode, .recordingMode, .toggleMic:
+            delegate?.overlayView(self, perform: action)
         }
     }
 }

@@ -41,4 +41,19 @@ enum MenuBarIcon {
         image.accessibilityDescription = "Snappier"
         return image
     }
+
+    /// While recording: a red disc with a white stop square. Not a template,
+    /// so it stays red on any menu bar.
+    static func makeRecording() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 1.5, y: 1.5, width: 15, height: 15)).fill()
+            NSColor.white.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 6, y: 6, width: 6, height: 6), xRadius: 1.2, yRadius: 1.2).fill()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Stop recording"
+        return image
+    }
 }
