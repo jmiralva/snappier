@@ -25,6 +25,12 @@ enum Toast {
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         self.panel = panel
+        // VoiceOver reads the toast, which otherwise never takes focus.
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
 
         dismissTask = Task { @MainActor in
             try? await Task.sleep(for: visibleDuration)
