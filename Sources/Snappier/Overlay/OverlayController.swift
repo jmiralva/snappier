@@ -1,0 +1,155 @@
+import AppKit
+import SnappierCore
+
+/// Shows the frozen Overlay on every display and waits for the user to pick
+/// something or cancel.
+///
+/// The Overlay must never trap the user, so besides `Esc` and a right-click
+/// it also cancels when Snappier loses activation, when Snappier can't become
+/// active within 300 ms, and when the displays change.
+@MainActor
+final class OverlayController: OverlayViewDelegate {
+    private static let activationTimeout: Duration = .milliseconds(300)
+
+    /// The app that was frontmost when the Overlay opened, activated again
+    /// when it closes. `nil` when that was Snappier itself.
+    private(set) var previousApp: NSRunningApplication?
+
+    private let displays: [FrozenDisplay]
+    private let mode: OverlayMode
+    private var windows: [OverlayWindow] = []
+    private var observers: [NSObjectProtocol] = []
+    private var activationTimeoutTask: Task<Void, Never>?
+    private var continuation: CheckedContinuation<OverlayOutcome, Never>?
+    private var hasStarted = false
+    private var hasFinished = false
+
+    init(displays: [FrozenDisplay], mode: OverlayMode) {
+        self.displays = displays
+        self.mode = mode
+    }
+
+    /// Shows the Overlay and returns once it has closed. Resolves exactly once;
+    /// calling it again returns `.cancelled` right away.
+    func run() async -> OverlayOutcome {
+        guard !hasStarted else { return .cancelled }
+        hasStarted = true
+        return await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            show()
+        }
+    }
+
+    // MARK: - Showing
+
+    private func show() {
+        guard !displays.isEmpty else {
+            finish(.cancelled)
+            return
+        }
+
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        previousApp = frontmost == NSRunningApplication.current ? nil : frontmost
+
+        windows = displays.map { OverlayWindow(frozen: $0, mode: mode, delegate: self) }
+        for window in windows {
+            window.orderFrontRegardless()
+        }
+        NSApp.activate()
+
+        let keyIndex = ScreenGeometry.screenIndex(
+            containing: NSEvent.mouseLocation,
+            frames: windows.map(\.frame)
+        ) ?? 0
+        let keyWindow = windows[keyIndex]
+        keyWindow.makeKeyAndOrderFront(nil)
+        keyWindow.overlayView.cursor.set()
+
+        observe(NSApplication.didResignActiveNotification) { controller in
+            // The user switched away (⌘⇥, a notification click): leave
+            // activation with whatever they switched to.
+            controller.finish(.cancelled, reactivatingPreviousApp: false)
+        }
+        observe(NSApplication.didChangeScreenParametersNotification) { controller in
+            Log.capture.info("Displays changed while the Overlay was up; cancelling")
+            controller.finish(.cancelled)
+        }
+        activationTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.activationTimeout)
+            guard !Task.isCancelled, let self, !self.hasFinished, !NSApp.isActive else { return }
+            Log.capture.error("Overlay could not activate")
+            self.finish(.cancelled)
+        }
+    }
+
+    private func observe(_ name: Notification.Name, _ handler: @escaping @MainActor (OverlayController) -> Void) {
+        let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.hasFinished else { return }
+                handler(self)
+            }
+        }
+        observers.append(token)
+    }
+
+    // MARK: - Finishing
+
+    /// The single exit: tears everything down and resumes `run()`. Later calls are ignored.
+    private func finish(_ outcome: OverlayOutcome, reactivatingPreviousApp: Bool = true) {
+        guard !hasFinished, let continuation else { return }
+        hasFinished = true
+        self.continuation = nil
+
+        tearDown()
+        if reactivatingPreviousApp {
+            reactivatePreviousApp()
+        }
+        continuation.resume(returning: outcome)
+    }
+
+    private func tearDown() {
+        activationTimeoutTask?.cancel()
+        activationTimeoutTask = nil
+        for token in observers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        observers = []
+        for window in windows {
+            window.orderOut(nil)
+            window.close()
+        }
+        windows = []
+    }
+
+    /// Hands activation back so `⌘V` pastes into the app the user was in.
+    private func reactivatePreviousApp() {
+        guard let previousApp else { return }
+        NSApp.yieldActivation(to: previousApp)
+        if !previousApp.activate(from: .current, options: []) {
+            Log.capture.info("Could not reactivate \(previousApp.bundleIdentifier ?? "the previous app", privacy: .public)")
+        }
+    }
+
+    // MARK: - OverlayViewDelegate
+
+    func overlayView(_ view: OverlayView, didSelect localRect: CGRect) {
+        finish(.selection(displayID: view.frozen.displayID, localRect: localRect))
+    }
+
+    func overlayViewDidRequestWholeDisplay(_ view: OverlayView) {
+        let frozenIDs = Set(displays.map(\.displayID))
+        let displayID: CGDirectDisplayID
+        if let underCursor = DisplayLocator.displayUnderCursor(), frozenIDs.contains(underCursor) {
+            displayID = underCursor
+        } else if let keyWindow = windows.first(where: \.isKeyWindow) {
+            displayID = keyWindow.displayID
+        } else {
+            displayID = view.frozen.displayID
+        }
+        finish(.wholeDisplay(displayID))
+    }
+
+    func overlayViewDidCancel(_ view: OverlayView) {
+        finish(.cancelled)
+    }
+}

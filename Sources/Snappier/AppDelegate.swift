@@ -18,9 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let coordinator = self?.captureCoordinator else { return }
             Task { await coordinator.captureFullScreen() }
         }
-        // Temporary: ⌥⇧3 and "Capture area" take a full screen capture until
-        // area capture exists.
-        let onCaptureArea = onCaptureFullScreen
+        let onCaptureArea: @MainActor () -> Void = { [weak self] in
+            guard let coordinator = self?.captureCoordinator else { return }
+            Task { await coordinator.captureArea() }
+        }
         let onCaptureWindow: @MainActor () -> Void = { Log.app.info("Capture window requested") }
         let statusItemController = StatusItemController(
             onCaptureArea: onCaptureArea,

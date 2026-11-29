@@ -18,6 +18,20 @@ final class CaptureCoordinator {
         }
     }
 
+    enum AreaError: LocalizedError {
+        case noDisplays
+        case cropFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .noDisplays:
+                "No display could be captured."
+            case .cropFailed:
+                "The Selection could not be cut from the screenshot."
+            }
+        }
+    }
+
     private let library: Library
     private let capturer: ScreenCapturer
     private let statusItem: NSStatusItem
@@ -43,6 +57,48 @@ final class CaptureCoordinator {
             }
             Log.capture.info("Capturing display \(displayID, privacy: .public)")
             return try await capturer.captureDisplay(displayID)
+        }
+    }
+
+    /// Freezes every display under the Overlay and captures the Selection,
+    /// or the whole display on `Space`.
+    func captureArea() async {
+        await run {
+            let started = ContinuousClock.now
+            let screens: [(id: CGDirectDisplayID, frame: CGRect)] = NSScreen.screens.compactMap { screen in
+                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+                return number.map { (CGDirectDisplayID($0.uint32Value), screen.frame) }
+            }
+            let images = try await capturer.captureDisplays(screens.map(\.id))
+            let displays = screens.compactMap { screen in
+                images[screen.id].map { FrozenDisplay(displayID: screen.id, frame: screen.frame, captured: $0) }
+            }
+            if displays.count < screens.count {
+                Log.capture.error("\(screens.count - displays.count, privacy: .public) display(s) had no image; leaving them out of the Overlay")
+            }
+            guard !displays.isEmpty else { throw AreaError.noDisplays }
+            let frozenMilliseconds = Int((ContinuousClock.now - started) / .milliseconds(1))
+            Log.capture.info("Overlay frozen in \(frozenMilliseconds, privacy: .public) ms")
+
+            let outcome = await OverlayController(displays: displays, mode: .area).run()
+            switch outcome {
+            case .selection(let displayID, let localRect):
+                guard let frozen = displays.first(where: { $0.displayID == displayID }) else { return nil }
+                let pixels = SelectionGeometry.pixelRect(
+                    forLocal: localRect,
+                    displayHeight: frozen.frame.height,
+                    scale: frozen.captured.scale
+                )
+                Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
+                guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw AreaError.cropFailed }
+                return cropped
+            case .wholeDisplay(let displayID):
+                Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
+                return displays.first { $0.displayID == displayID }?.captured
+            case .window, .cancelled:
+                Log.capture.info("Area capture cancelled")
+                return nil
+            }
         }
     }
 
