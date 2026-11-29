@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var captureCoordinator: CaptureCoordinator?
     private var historyController: HistoryController?
     private var debugBridge: DebugBridge?
+    private var settingsController: SettingsController?
+    private let aboutController = AboutController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -53,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onStopRecording: onStopRecording
         )
         self.statusItemController = statusItemController
-        let library = Library()
+        let library = Library(folder: Preferences().libraryFolder)
         captureCoordinator = CaptureCoordinator(
             library: library,
             capturer: capturer,
@@ -77,10 +79,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pasteImage: { [weak self] in
                     guard let coordinator = self?.captureCoordinator else { return }
                     Task { await coordinator.pasteFromClipboard() }
-                }
+                },
+                openSettings: { [weak self] in self?.settingsController?.open() }
             )
         )
         self.historyController = historyController
+        let settingsController = SettingsController { [weak self] folder in
+            self?.libraryFolderDidChange(to: folder)
+        }
+        self.settingsController = settingsController
+        statusItemController.onOpenSettings = { [weak settingsController] in settingsController?.open() }
+        statusItemController.onOpenAbout = { [weak self] in self?.aboutController.open() }
         statusItemController.onClick = { [weak self, weak historyController] in
             // While recording, the icon is a stop button.
             if let coordinator = self?.captureCoordinator, coordinator.isRecordingActive {
@@ -95,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if recording { historyController?.close() }
         }
         Self.removeOrphanedCompanionFiles(in: library)
+        Self.removeStaleTemporaryFiles(in: library)
         // Catch up on text from Captures made while Snappier wasn't running.
         textIndexer.update(with: library.items())
         NotificationCenter.default.addObserver(
@@ -126,10 +136,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "historyState": { [weak historyController] _ in historyController?.logDebugState() },
             "historyMenu": { [weak historyController] info in historyController?.debugContextMenu(pick: info["pick"]) },
             "statusMenu": { [weak statusItemController] _ in statusItemController?.logMenuForDebug() },
+            "settings": { [weak settingsController] info in
+                switch info["action"] {
+                case "open": settingsController?.open()
+                case "close": settingsController?.close()
+                case "set": settingsController?.debugSet(info)
+                default: settingsController?.logDebugState()
+                }
+            },
+            "about": { [weak self] info in
+                self?.aboutController.open()
+                if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {
+                    self?.aboutController.debugMove(topLeft: NSPoint(x: x, y: y))
+                }
+            },
         ])
         debugBridge?.startIfEnabled()
         applyDefaultLoginItemOnce()
         Task { [capturer] in await capturer.warmUp() }
+    }
+
+    /// Points everything that reads or writes Captures at the new folder.
+    private func libraryFolderDidChange(to folder: URL) {
+        let library = Library(folder: folder)
+        captureCoordinator?.library = library
+        historyController?.setLibrary(library)
+        Self.removeOrphanedCompanionFiles(in: library)
+        Self.removeStaleTemporaryFiles(in: library)
+    }
+
+    /// Hidden files left by a save that was interrupted (Snappier quit or
+    /// crashed mid-write). A day old means no save can still be using them.
+    private static func removeStaleTemporaryFiles(in library: Library) {
+        for url in library.staleTemporaryFiles() {
+            do {
+                try FileManager.default.removeItem(at: url)
+                Log.history.info("Removed stale temporary file \(url.lastPathComponent, privacy: .public)")
+            } catch {
+                Log.history.error("Could not remove \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Companion files whose Rendered image was deleted or moved in Finder

@@ -36,7 +36,8 @@ final class CaptureCoordinator {
         }
     }
 
-    private let library: Library
+    /// Replaced when the Library folder changes in Settings.
+    var library: Library
     private let capturer: ScreenCapturer
     private let statusItem: NSStatusItem
 
@@ -568,7 +569,7 @@ extension CaptureCoordinator {
             let sourceRect = target.localRect.map {
                 RecordingRules.sourceRect(forLocal: $0, displayHeight: target.displayFrame.height, scale: target.scale)
             }
-            try await session.start(displayID: target.displayID, sourceRect: sourceRect, microphone: target.microphone)
+            try await session.start(displayID: target.displayID, sourceRect: sourceRect, microphone: target.microphone, microphoneID: Preferences().microphoneID)
         } catch {
             Log.capture.error("Recording could not start: \(error.localizedDescription, privacy: .public)")
             indicator.hide()
@@ -632,7 +633,9 @@ extension CaptureCoordinator {
         }
         do {
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: temp.path)
-            let url = try library.moveIntoPlace(temp, capturedAt: startedAt, kind: .recording)
+            // The folder the Recording started in, even if Settings changed it since:
+            // the rename can't cross volumes.
+            let url = try Library(folder: temp.deletingLastPathComponent()).moveIntoPlace(temp, capturedAt: startedAt, kind: .recording)
             Log.capture.info("Saved recording (\(size, privacy: .public) bytes) to \(url.path, privacy: .public)")
             Toast.show(Clipboard.copyFile(url) ? "Recording saved" : "Saved, not copied", below: statusItem)
         } catch {

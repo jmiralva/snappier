@@ -18,6 +18,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         var recordArea: @MainActor () -> Void
         var edit: @MainActor (URL) -> Void
         var pasteImage: @MainActor () -> Void
+        var openSettings: @MainActor () -> Void
     }
 
     private static let width: CGFloat = 372
@@ -26,7 +27,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     private static let searchHeight: CGFloat = 36
     private static let footerHeight: CGFloat = 34
 
-    private let library: Library
+    private var library: Library
     private let statusItem: NSStatusItem
     private let actions: Actions
     private let indexer: TextIndexer
@@ -53,6 +54,19 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     }
 
     var isOpen: Bool { panel?.isVisible == true }
+
+    /// Points History at a new Library folder (changed in Settings).
+    func setLibrary(_ library: Library) {
+        let wasWatching = isOpen
+        watcher.stop()
+        self.library = library
+        watcher = LibraryWatcher(folder: library.folder) { [weak self] in self?.reload() }
+        if wasWatching {
+            try? library.ensureFolderExists()
+            watcher.start()
+            reload()
+        }
+    }
 
     func toggle() {
         isOpen ? close() : open()
@@ -82,6 +96,11 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         watcher.stop()
         removeDismissMonitors()
         Log.history.info("History closed")
+    }
+
+    @objc private func openSettings() {
+        close()
+        actions.openSettings()
     }
 
     /// Lists the Library again and resizes the panel to fit.
@@ -225,6 +244,13 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         quit.identifier = NSUserInterfaceItemIdentifier("quit")
         background.addSubview(quit)
 
+        let settings = NSButton(title: "Settings…", target: self, action: #selector(openSettings))
+        settings.isBordered = false
+        settings.font = .systemFont(ofSize: 11)
+        settings.contentTintColor = .secondaryLabelColor
+        settings.identifier = NSUserInterfaceItemIdentifier("settings")
+        background.addSubview(settings)
+
         // Captures from the previous day move to Yesterday at midnight.
         dayChangeObserver = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
@@ -281,6 +307,10 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         if let quit = view("quit") as? NSButton {
             quit.sizeToFit()
             quit.frame.origin = NSPoint(x: width - 12 - quit.frame.width, y: (Self.footerHeight - quit.frame.height) / 2)
+            if let settings = view("settings") as? NSButton {
+                settings.sizeToFit()
+                settings.frame.origin = NSPoint(x: quit.frame.minX - 14 - settings.frame.width, y: quit.frame.minY)
+            }
         }
     }
 

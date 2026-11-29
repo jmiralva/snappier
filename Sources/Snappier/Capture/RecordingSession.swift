@@ -39,7 +39,8 @@ final class RecordingSession: NSObject {
 
     /// Starts recording. `sourceRect` is in display points with a top-left
     /// origin; nil records the whole display.
-    func start(displayID: CGDirectDisplayID, sourceRect: CGRect?, microphone: Bool) async throws {
+    /// `microphoneID` picks an input device; nil uses the system default.
+    func start(displayID: CGDirectDisplayID, sourceRect: CGRect?, microphone: Bool, microphoneID: String? = nil) async throws {
         let content = try await SCShareableContent.current
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw Failure.displayNotFound
@@ -59,6 +60,9 @@ final class RecordingSession: NSObject {
         configuration.showsCursor = true
         configuration.capturesAudio = false
         configuration.captureMicrophone = microphone
+        if microphone, let microphoneID {
+            configuration.microphoneCaptureDeviceID = microphoneID
+        }
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.queueDepth = 6

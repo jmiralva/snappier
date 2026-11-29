@@ -9,6 +9,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     let statusItem: NSStatusItem
 
     var onClick: (@MainActor () -> Void)?
+    var onOpenSettings: (@MainActor () -> Void)?
+    var onOpenAbout: (@MainActor () -> Void)?
     private let menu = NSMenu()
     private let launchAtLoginItem: NSMenuItem
 
@@ -35,7 +37,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        let aboutItem = NSMenuItem(title: "About Snappier", action: #selector(openAbout), keyEquivalent: "")
+        aboutItem.target = self
         menu.delegate = self
+        menu.addItem(aboutItem)
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
         menu.addItem(launchAtLoginItem)
         menu.addItem(.separator())
         menu.addItem(quitItem)
@@ -77,6 +86,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             launchAtLoginItem.state = .off
         }
     }
+
+    @objc private func openSettings() { onOpenSettings?() }
+
+    @objc private func openAbout() { onOpenAbout?() }
 
     @objc private func toggleLaunchAtLogin() {
         if SMAppService.mainApp.status == .requiresApproval {
