@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snappier: screenshots for your Mac's menu bar</title>
+<meta name="description" content="A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. No account, no cloud.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --violet: #7C5CFF;
+  --violet-deep: #5C3EE0;
+  --ink: #17122B;
+  --mute: #625C78;
+  --paper: #F5F4FA;
+  --sheet: #FFFFFF;
+  --line: #DDD9EA;
+  --red: #F53833;
+  --yellow: #FFD60A;
+  --blue: #0A85FF;
+  --keycap: #FFFFFF;
+  --keycap-edge: #CFCADF;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #EEEBFA;
+    --mute: #A29CB8;
+    --paper: #110E1C;
+    --sheet: #1B1729;
+    --line: #2E2943;
+    --keycap: #241F36;
+    --keycap-edge: #3A3452;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ink: #EEEBFA; --mute: #A29CB8; --paper: #110E1C; --sheet: #1B1729;
+  --line: #2E2943; --keycap: #241F36; --keycap-edge: #3A3452; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Schibsted Grotesk", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--violet); outline-offset: 3px; border-radius: 6px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+kbd {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: .82em;
+  font-weight: 500;
+  display: inline-block;
+  min-width: 1.9em;
+  padding: .12em .5em;
+  text-align: center;
+  background: var(--keycap);
+  border: 1px solid var(--keycap-edge);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Header */
+.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem; text-decoration: none; }
+.brand img { width: 32px; height: 32px; }
+.top nav { display: flex; gap: 22px; font-size: .95rem; }
+.top nav a { text-decoration: none; color: var(--mute); }
+.top nav a:hover { color: var(--ink); }
+
+/* Hero: a frozen screen you can drag a Selection across */
+.hero {
+  position: relative;
+  padding: 72px 0 96px;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+.hero h1 {
+  font-size: clamp(3rem, 9vw, 7.25rem);
+  line-height: .95;
+  font-weight: 800;
+  letter-spacing: -.035em;
+  margin: 0 0 56px;
+}
+.hero p.lede { font-size: clamp(1.15rem, 2vw, 1.35rem); color: var(--mute); max-width: 34em; margin: 0 0 36px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; cursor: auto; position: relative; z-index: 3; }
+.btn {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 14px 22px; border-radius: 12px;
+  font-weight: 700; font-size: 1rem; text-decoration: none;
+  border: 1.5px solid transparent;
+}
+.btn-primary { background: var(--violet); color: #fff; }
+.btn-primary:hover { background: var(--violet-deep); }
+.btn-ghost { border-color: var(--line); }
+.btn-ghost:hover { border-color: var(--mute); }
+.fine { color: var(--mute); font-size: .92rem; margin-top: 18px; position: relative; z-index: 3; }
+.hint { color: var(--mute); font-size: .92rem; position: absolute; right: 0; bottom: 40px; }
+
+.sel {
+  position: absolute; z-index: 2; pointer-events: none;
+  border: 2px dashed var(--violet);
+  background: color-mix(in srgb, var(--violet) 7%, transparent);
+  opacity: 0;
+}
+.sel.on { opacity: 1; }
+.sel::before, .sel::after { content: ""; position: absolute; background: var(--violet); }
+/* crosshair on the lower-right corner, like the icon */
+.sel::before { width: 26px; height: 2px; right: -14px; bottom: -2px; }
+.sel::after { width: 2px; height: 26px; right: -2px; bottom: -14px; }
+.readout {
+  position: absolute; right: 0; top: calc(100% + 18px);
+  background: rgba(0,0,0,.75); color: #fff;
+  font: 500 12px/1 system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 8px; border-radius: 6px; white-space: nowrap;
+}
+
+/* Sections */
+section.block { padding: 88px 0; border-top: 1px solid var(--line); }
+.block h2 { font-size: clamp(2rem, 4.2vw, 3.1rem); line-height: 1.05; letter-spacing: -.025em; font-weight: 800; margin: 0 0 18px; max-width: 16ch; }
+.block p.intro { color: var(--mute); max-width: 36em; margin: 0 0 48px; font-size: 1.15rem; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 56px; align-items: start; }
+.split.flip { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+
+/* Shortcut lists */
+.keys { list-style: none; margin: 0; padding: 0; }
+.keys li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.keys li:first-child { border-top: 1px solid var(--line); }
+.keys .what strong { display: block; font-weight: 700; }
+.keys .what span { color: var(--mute); font-size: .95rem; }
+.keys kbd + kbd { margin-left: 4px; }
+.keys li > span:last-child { white-space: nowrap; flex: none; }
+
+/* Capture modes strip */
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.mode { }
+.mode .frame {
+  aspect-ratio: 16 / 10; border-radius: 10px; background: var(--sheet);
+  border: 1px solid var(--line); position: relative; overflow: hidden; margin-bottom: 16px;
+}
+.mode h3 { margin: 0 0 4px; font-size: 1.2rem; }
+.mode p { margin: 0; color: var(--mute); font-size: .98rem; }
+.win { position: absolute; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
+.win::before { content: ""; position: absolute; left: 8px; top: 7px; width: 26px; height: 6px;
+  background: radial-gradient(circle, var(--line) 3px, transparent 3.5px) 0 0 / 10px 6px repeat-x; }
+.dash { position: absolute; border: 2px dashed var(--violet); background: color-mix(in srgb, var(--violet) 10%, transparent); }
+.solid { position: absolute; border: 2.5px solid var(--violet); background: color-mix(in srgb, var(--violet) 10%, transparent); border-radius: 7px; }
+
+/* Editor mock */
+.editor { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 30px 60px -30px rgba(40, 20, 120, .35); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); align-items: center; }
+.tool { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; padding: 4px 8px 4px 4px; border-radius: 8px; color: var(--mute); }
+.tool.active { background: color-mix(in srgb, var(--violet) 16%, transparent); color: var(--ink); }
+.tool kbd { font-size: .75rem; min-width: 1.7em; }
+.swatches { display: flex; gap: 5px; margin-left: auto; }
+.swatches i { width: 14px; height: 14px; border-radius: 50%; display: block; }
+.canvas { position: relative; padding: 28px; background: color-mix(in srgb, var(--paper) 70%, var(--sheet)); }
+.shot { background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; padding: 22px 24px; position: relative; }
+.shot .row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.shot .row:last-of-type { border-bottom: 0; }
+.shot .row b { font-weight: 500; }
+.shot .row span { color: var(--mute); }
+.shot .title { font-weight: 700; margin-bottom: 8px; }
+.shot .blurred { filter: blur(5px); }
+.shot .hl { background: color-mix(in srgb, var(--yellow) 55%, transparent); border-radius: 2px; padding: 0 2px; color: #17122B; }
+.shot .pay { margin-top: 14px; display: inline-block; padding: 8px 16px; border-radius: 8px; background: var(--ink); color: var(--paper); font-weight: 700; font-size: .9rem; }
+.marker { position: absolute; width: 28px; height: 28px; border-radius: 50%; background: var(--red); color: #fff; font: 700 14px/28px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px #fff; }
+.annot { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.label { position: absolute; color: var(--red); font: 700 1rem/1.2 system-ui, sans-serif;
+  text-shadow: 0 0 2px var(--sheet), 0 0 2px var(--sheet), 0 0 2px var(--sheet); white-space: nowrap; }
+
+/* History mock */
+.history { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 30px 60px -30px rgba(40, 20, 120, .35); }
+.search { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 9px; background: var(--paper); border: 1px solid var(--line); font-size: .95rem; }
+.search svg { flex: none; color: var(--mute); }
+.search .caret { width: 1.5px; height: 1.1em; background: var(--violet); margin-left: -6px; }
+.day { color: var(--mute); font-size: .85rem; font-weight: 500; margin: 16px 2px 8px; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.thumb { aspect-ratio: 4 / 3; border-radius: 7px; background: var(--paper); border: 1px solid var(--line); position: relative; overflow: hidden; }
+.thumb.dim { opacity: .3; }
+.thumb.match { border: 2.5px solid var(--violet); }
+.thumb i { position: absolute; display: block; border-radius: 2px; background: var(--line); height: 5px; }
+.thumb .vid { position: absolute; right: 6px; bottom: 6px; font: 600 10px/1 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.6); padding: 3px 5px; border-radius: 4px; }
+
+/* Local */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; margin: 0; }
+.facts div { padding: 22px 0; border-top: 1px solid var(--line); }
+.facts dt { font-weight: 700; font-size: 1.15rem; margin-bottom: 4px; }
+.facts dd { margin: 0; color: var(--mute); }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em; }
+
+/* Get it */
+.steps { list-style: none; counter-reset: s; margin: 0 0 32px; padding: 0; max-width: 760px; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; padding: 18px 0; border-top: 1px solid var(--line); }
+.steps li::before { content: counter(s); grid-row: span 2; width: 32px; height: 32px; border-radius: 50%; border: 2px dashed var(--violet); color: var(--violet); font-weight: 800; display: grid; place-items: center; font-size: .95rem; }
+.steps p { margin: 0; }
+.steps pre { margin: 8px 0 0; padding: 12px 14px; background: var(--sheet); border: 1px solid var(--line); border-radius: 9px; overflow-x: auto; font-size: .92rem; }
+.req { color: var(--mute); max-width: 40em; }
+
+footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--mute); font-size: .92rem; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+@media (max-width: 860px) {
+  .split, .split.flip { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .split.flip .history { order: 2; }
+  .modes { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .mode .frame { aspect-ratio: 16 / 7; }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .hint { display: none; }
+}
+@media (max-width: 560px) {
+  .wrap { padding: 0 16px; }
+  .top nav a.hide-sm { display: none; }
+  .hero { padding: 40px 0 64px; }
+  .hero h1 br { display: none; }
+  section.block { padding: 64px 0; }
+  .canvas { padding: 14px; }
+  .shot { padding: 16px; }
+  .swatches { display: none; }
+}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="#"><img src="icon.svg" alt="" width="32" height="32">Snappier</a>
+    <nav>
+      <a class="hide-sm" href="#editor">Features</a>
+      <a class="hide-sm" href="#get">Install</a>
+      <a href="https://github.com/jmiralva/snappier">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="hero" id="hero" aria-labelledby="hero-title">
+    <h1 id="hero-title">Select. Mark it up.<br> Copy. Move on.</h1>
+    <p class="lede">Snappier is a small, free menu bar app for macOS that takes screenshots and short screen recordings, and lets you annotate them before you paste. No account, no cloud, no subscription.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/tag/v1.0.0">Get Snappier 1.0</a>
+      <a class="btn btn-ghost" href="https://github.com/jmiralva/snappier">View the source</a>
+    </div>
+    <p class="fine">Free and open source under MIT. For macOS 27. You build it yourself in a few minutes.</p>
+    <p class="hint" aria-hidden="true">Drag anywhere up here to try a Selection.</p>
+    <div class="sel" id="sel" aria-hidden="true"><span class="readout" id="readout"></span></div>
+  </section>
+</div>
+
+<section class="block" id="capture">
+  <div class="wrap">
+    <h2>Three ways to capture, one shortcut each.</h2>
+    <p class="intro">Press a shortcut from any app. A size readout and a pixel magnifier follow your cursor, so you can line things up exactly. Screenshots save at full Retina resolution, without the cursor or the window shadow.</p>
+    <div class="modes">
+      <div class="mode">
+        <div class="frame" aria-hidden="true">
+          <div class="win" style="left:8%;top:12%;width:58%;height:66%"></div>
+          <div class="win" style="left:44%;top:30%;width:48%;height:58%"></div>
+          <div class="dash" style="left:20%;top:26%;width:46%;height:42%"></div>
+        </div>
+        <h3>An area <kbd>⌥⇧3</kbd></h3>
+        <p>Drag over exactly the part of the screen you want.</p>
+      </div>
+      <div class="mode">
+        <div class="frame" aria-hidden="true">
+          <div class="win" style="left:8%;top:12%;width:58%;height:66%"></div>
+          <div class="win" style="left:44%;top:30%;width:48%;height:58%;z-index:1"></div>
+          <div class="solid" style="left:44%;top:30%;width:48%;height:58%;z-index:2"></div>
+        </div>
+        <h3>A window <kbd>⌥⇧4</kbd></h3>
+        <p>Hover over a window and click it.</p>
+      </div>
+      <div class="mode">
+        <div class="frame" aria-hidden="true">
+          <div class="win" style="left:8%;top:12%;width:58%;height:66%"></div>
+          <div class="win" style="left:44%;top:30%;width:48%;height:58%"></div>
+          <div class="dash" style="left:3%;top:4%;width:94%;height:92%"></div>
+        </div>
+        <h3>The whole screen <kbd>Space</kbd></h3>
+        <p>Press Space while selecting to take the full display.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="editor">
+  <div class="wrap split">
+    <div>
+      <h2>Annotate, then paste it anywhere.</h2>
+      <p class="intro" style="margin-bottom:32px">The Editor opens the moment you capture. Point things out, hide what shouldn't be shared, and press <kbd>⌘C</kbd> or <kbd>Return</kbd> to copy and save in one go.</p>
+      <ul class="keys">
+        <li><span class="what"><strong>Arrows, rectangles, and pen</strong><span>Hold Shift for straight lines and squares.</span></span><span><kbd>A</kbd><kbd>R</kbd><kbd>P</kbd></span></li>
+        <li><span class="what"><strong>Text and highlighter</strong><span>Six colors on keys 1 to 6, three widths.</span></span><span><kbd>T</kbd><kbd>H</kbd></span></li>
+        <li><span class="what"><strong>Numbered markers</strong><span>Each click places the next number.</span></span><span><kbd>N</kbd></span></li>
+        <li><span class="what"><strong>Blur and crop</strong><span>Hide an email address, trim the edges.</span></span><span><kbd>O</kbd><kbd>C</kbd></span></li>
+        <li><span class="what"><strong>Edit it again later</strong><span>Annotations stay editable from History.</span></span><span><kbd>E</kbd></span></li>
+      </ul>
+    </div>
+
+    <figure class="editor" style="margin:0" aria-label="The Snappier Editor with arrows, numbered markers, a highlight, and a blurred email address on a screenshot of an invoice">
+      <div class="toolbar" aria-hidden="true">
+        <span class="tool"><kbd>V</kbd>Select</span>
+        <span class="tool"><kbd>R</kbd>Rectangle</span>
+        <span class="tool active"><kbd>A</kbd>Arrow</span>
+        <span class="tool"><kbd>N</kbd>Number</span>
+        <span class="tool"><kbd>O</kbd>Blur</span>
+        <span class="swatches"><i style="background:#F53833;box-shadow:0 0 0 2px var(--sheet),0 0 0 3.5px #F53833"></i><i style="background:#FF9400"></i><i style="background:#FFD60A"></i><i style="background:#33C759"></i><i style="background:#0A85FF"></i><i style="background:var(--ink)"></i></span>
+      </div>
+      <div class="canvas">
+        <div class="shot" id="shot">
+          <div class="title">Invoice #2041</div>
+          <div class="row"><b>Billed to</b><span class="blurred">dana.reyes@example.com</span></div>
+          <div class="row"><b>Plan</b><span>Team, yearly</span></div>
+          <div class="row"><b>Due</b><span><span class="hl">December 15</span></span></div>
+          <div class="row"><b>Total</b><span>$480.00</span></div>
+          <span class="pay" id="pay">Pay now</span>
+          <span class="marker" style="left:-12px;top:42px">1</span>
+          <span class="marker" style="right:-12px;top:128px">2</span>
+          <svg class="annot" id="arrow" aria-hidden="true">
+            <defs><marker id="head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#F53833"/></marker></defs>
+            <path id="arrow-path" d="" fill="none" stroke="#F53833" stroke-width="4" stroke-linecap="round" marker-end="url(#head)"/>
+            <rect id="pay-box" fill="none" stroke="#F53833" stroke-width="3" rx="3"/>
+          </svg>
+          <span class="label" id="label">Click here first</span>
+        </div>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="history">
+  <div class="wrap split flip">
+    <div class="history" role="img" aria-label="History searched for the word invoice, with one matching Screenshot highlighted">
+      <div class="search">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5" stroke-linecap="round"/></svg>
+        <span>invoice</span><span class="caret"></span>
+      </div>
+      <div class="day">Today</div>
+      <div class="grid">
+        <div class="thumb match"><i style="left:12%;top:18%;width:40%;height:7px;background:var(--mute);opacity:.5"></i><i style="left:12%;top:38%;width:70%"></i><i style="left:12%;top:52%;width:60%"></i><i style="left:12%;top:66%;width:66%"></i><i style="left:12%;top:80%;width:28%;height:8px;background:var(--ink);opacity:.6"></i></div>
+        <div class="thumb dim"><i style="left:10%;top:20%;width:80%;height:50%"></i></div>
+        <div class="thumb dim"><i style="left:15%;top:25%;width:30%;height:40%"></i><i style="left:52%;top:25%;width:30%;height:40%"></i><span class="vid">0:42</span></div>
+      </div>
+      <div class="day">Yesterday</div>
+      <div class="grid">
+        <div class="thumb dim"><i style="left:10%;top:15%;width:60%"></i><i style="left:10%;top:30%;width:76%"></i><i style="left:10%;top:45%;width:50%"></i></div>
+        <div class="thumb match"><i style="left:14%;top:16%;width:50%;height:7px;background:var(--mute);opacity:.5"></i><i style="left:14%;top:40%;width:66%"></i><i style="left:14%;top:56%;width:52%"></i></div>
+        <div class="thumb dim"><i style="left:25%;top:20%;width:50%;height:60%;border-radius:50%"></i></div>
+      </div>
+    </div>
+    <div>
+      <h2>Find any capture by the words in it.</h2>
+      <p class="intro" style="margin-bottom:32px">Click the menu bar icon to open History: every capture, by date. Snappier reads the text in your Screenshots on your Mac, so searching for “invoice” finds the invoice.</p>
+      <ul class="keys">
+        <li><span class="what"><strong>Copy, edit, or drag out</strong><span>Click to copy, double-click to edit, or drag into another app.</span></span><span><kbd>C</kbd><kbd>E</kbd></span></li>
+        <li><span class="what"><strong>Grab text from the screen</strong><span>Select any text you can see, and it lands on the clipboard.</span></span><span><kbd>⌥⇧2</kbd></span></li>
+        <li><span class="what"><strong>Record a short video</strong><span>An area or a whole display as an MP4, with the mic if you want. Copied when you stop.</span></span><span><kbd>⌥⇧5</kbd></span></li>
+        <li><span class="what"><strong>Make the shortcuts yours</strong><span>Change any global or in-app shortcut in Settings.</span></span><span><kbd>⌘,</kbd></span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="local">
+  <div class="wrap">
+    <h2>Your captures stay on your Mac.</h2>
+    <p class="intro">Snappier has nothing to sign in to and nowhere to upload to. It sends nothing off your Mac, ever.</p>
+    <dl class="facts">
+      <div><dt>Ordinary files</dt><dd>Screenshots are PNGs and recordings are MP4s, in <code>~/Pictures/Snappier</code> or a folder you pick.</dd></div>
+      <div><dt>Text recognition on device</dt><dd>Search and text capture use Apple's Vision framework, running on your Mac.</dd></div>
+      <div><dt>Tidies up after itself, if you want</dt><dd>Auto-delete moves old captures to the Trash after 1, 7, or 30 days, except the ones you keep.</dd></div>
+      <div><dt>Out of your way</dt><dd>Lives in the menu bar, launches at login if you like, and stays out of the Dock.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="block" id="get">
+  <div class="wrap">
+    <h2>Build it in three commands.</h2>
+    <p class="intro">Snappier isn't notarized by Apple, so you build it from source. A local certificate signs it, so macOS remembers your Screen Recording permission across updates.</p>
+    <ol class="steps">
+      <li><p>Clone the repository.</p><pre><code>git clone https://github.com/jmiralva/snappier.git
+cd snappier</code></pre></li>
+      <li><p>Create the signing certificate, once per Mac. Click Always Allow when your Keychain asks.</p><pre><code>scripts/setup-signing.sh</code></pre></li>
+      <li><p>Build, install to Applications, and launch.</p><pre><code>scripts/install.sh</code></pre></li>
+    </ol>
+    <p class="req">You'll need macOS 27, Xcode, and Homebrew's OpenSSL 3 (<code>brew install openssl@3</code>). The <a href="https://github.com/jmiralva/snappier#readme">README</a> covers permissions, every shortcut, and updating.</p>
+    <div class="cta" style="margin-top:28px">
+      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/tag/v1.0.0">Get Snappier 1.0</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Snappier is free software under the <a href="https://github.com/jmiralva/snappier/blob/main/LICENSE">MIT license</a>.</span>
+    <span>Made by <a href="https://github.com/jmiralva">Jorge</a>.</span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  // Editor mock: draw the arrow and the box from the button's real position,
+  // so the annotations stay attached at every width.
+  const shot = document.getElementById('shot');
+  const pay = document.getElementById('pay');
+  const label = document.getElementById('label');
+  const path = document.getElementById('arrow-path');
+  const box = document.getElementById('pay-box');
+  function layoutAnnotations() {
+    const s = shot.getBoundingClientRect();
+    const p = pay.getBoundingClientRect();
+    const x = p.left - s.left, y = p.top - s.top;
+    box.setAttribute('x', x - 6); box.setAttribute('y', y - 6);
+    box.setAttribute('width', p.width + 12); box.setAttribute('height', p.height + 12);
+    const tx = x + p.width + 14, ty = y + p.height / 2;
+    const sx = tx + 64;
+    path.setAttribute('d', `M${sx} ${ty - 4} Q ${tx + 34} ${ty + 6} ${tx + 6} ${ty}`);
+    label.style.left = (sx + 8) + 'px';
+    label.style.top = (ty - label.offsetHeight / 2 - 4) + 'px';
+  }
+  layoutAnnotations();
+  addEventListener('resize', layoutAnnotations);
+  document.fonts && document.fonts.ready.then(layoutAnnotations);
+
+  // Hero: a Selection with a live size readout, like the capture overlay.
+  const hero = document.getElementById('hero');
+  const sel = document.getElementById('sel');
+  const readout = document.getElementById('readout');
+  const dpr = Math.max(2, Math.round(devicePixelRatio || 1));
+  function show(x, y, w, h) {
+    sel.style.left = x + 'px'; sel.style.top = y + 'px';
+    sel.style.width = w + 'px'; sel.style.height = h + 'px';
+    readout.textContent = `${Math.round(w * dpr)} × ${Math.round(h * dpr)}`;
+    sel.classList.add('on');
+  }
+  // Start with the headline selected.
+  function selectHeadline() {
+    const h = hero.getBoundingClientRect();
+    const t = document.getElementById('hero-title');
+    const r = document.createRange(); r.selectNodeContents(t);
+    const b = r.getBoundingClientRect();
+    show(b.left - h.left - 14, b.top - h.top - 10, b.width + 28, b.height + 20);
+  }
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let touched = false;
+  function intro() {
+    if (touched) return;
+    if (reduce) { selectHeadline(); return; }
+    const h = hero.getBoundingClientRect();
+    const t = document.getElementById('hero-title');
+    const r = document.createRange(); r.selectNodeContents(t);
+    const b = r.getBoundingClientRect();
+    const x0 = b.left - h.left - 14, y0 = b.top - h.top - 10;
+    const W = b.width + 28, H = b.height + 20;
+    const start = performance.now(), dur = 900;
+    function step(now) {
+      if (touched) return;
+      const k = Math.min(1, (now - start) / dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      show(x0, y0, Math.max(2, W * e), Math.max(2, H * e));
+      if (k < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => setTimeout(intro, 350));
+  addEventListener('resize', () => { if (!touched) selectHeadline(); });
+
+  let origin = null;
+  hero.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType !== 'mouse' || ev.button !== 0 || ev.target.closest('a')) return;
+    touched = true;
+    const h = hero.getBoundingClientRect();
+    origin = { x: ev.clientX - h.left, y: ev.clientY - h.top };
+    hero.setPointerCapture(ev.pointerId);
+    show(origin.x, origin.y, 1, 1);
+  });
+  hero.addEventListener('pointermove', (ev) => {
+    if (!origin) return;
+    const h = hero.getBoundingClientRect();
+    const x = Math.max(0, Math.min(h.width, ev.clientX - h.left));
+    const y = Math.max(0, Math.min(h.height, ev.clientY - h.top));
+    show(Math.min(x, origin.x), Math.min(y, origin.y), Math.max(1, Math.abs(x - origin.x)), Math.max(1, Math.abs(y - origin.y)));
+  });
+  const end = () => { origin = null; };
+  hero.addEventListener('pointerup', end);
+  hero.addEventListener('pointercancel', end);
+})();
+</script>
+</body>
+</html>
