@@ -176,7 +176,7 @@ The scripts:
 - `scripts/setup-signing.sh`: creates the "Snappier Local Signing" certificate in your login Keychain. Safe to run again; it does nothing if the certificate exists. The certificate and its key never leave your Mac.
 - `scripts/build.sh`: builds a release version and signs `build/Snappier.app`.
 - `scripts/install.sh`: runs the build, replaces `/Applications/Snappier.app`, and launches it.
-- `scripts/package-dmg.sh`: runs the build and packages `build/Snappier.dmg` for a release. Set `SNAPPIER_SIGN_IDENTITY` to sign with a Developer ID, and `SNAPPIER_NOTARY_PROFILE` to a `notarytool` Keychain profile to notarize it.
+- `scripts/package-dmg.sh`: runs the build and packages `build/Snappier.dmg` for a release, with a background that points from Snappier to Applications. It installs [dmgbuild](https://github.com/dmgbuild/dmgbuild) into a private Python environment under `build/` the first time. Set `SNAPPIER_SIGN_IDENTITY` to sign with a Developer ID, and `SNAPPIER_NOTARY_PROFILE` to a `notarytool` Keychain profile to notarize it.
 
 Always run the installed app in `/Applications`. Running the binary from `.build` or with `swift run` makes macOS attribute Screen Recording to Terminal instead of Snappier.
 
