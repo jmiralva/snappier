@@ -8,7 +8,6 @@ root = defines["root"]  # noqa: F821
 
 volume_name = "Snappier"
 format = "UDZO"
-compression_level = 9
 filesystem = "HFS+"
 size = None
 
