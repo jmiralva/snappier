@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Builds Snappier in release mode, assembles build/Snappier.app, and signs it
-# with the "Snappier Local Signing" identity from scripts/setup-signing.sh.
+# Builds Snappier in release mode, assembles build/Snappier.app, and signs it.
+#
+# By default it signs with the self-signed "Snappier Local Signing" identity from
+# scripts/setup-signing.sh. Set SNAPPIER_SIGN_IDENTITY to sign with another
+# identity, e.g. "Developer ID Application: Your Name (TEAMID)". A Developer ID
+# signature also turns on the hardened runtime and a secure timestamp, which
+# notarization requires.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-IDENTITY="Snappier Local Signing"
+IDENTITY="${SNAPPIER_SIGN_IDENTITY:-Snappier Local Signing}"
 APP="build/Snappier.app"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Resources/Info.plist)"
 
@@ -37,13 +42,25 @@ if ! identities="$(security find-identity -p codesigning 2>&1)"; then
     echo "If your login Keychain is locked, unlock it (Keychain Access) and try again." >&2
     exit 1
 fi
-SHA1="$(awk "/$IDENTITY/{print \$2; exit}" <<<"$identities")"
+# index() matches the name literally: Developer ID names contain parentheses.
+SHA1="$(awk -v id="$IDENTITY" 'index($0, id) {print $2; exit}' <<<"$identities")"
 if [[ -z "$SHA1" ]]; then
-    echo "No \"$IDENTITY\" identity found. Run scripts/setup-signing.sh first." >&2
+    if [[ "$IDENTITY" == "Snappier Local Signing" ]]; then
+        echo "No \"$IDENTITY\" identity found. Run scripts/setup-signing.sh first." >&2
+    else
+        echo "No \"$IDENTITY\" identity found in the Keychain." >&2
+    fi
     exit 1
 fi
 
-if ! output="$(codesign --force --timestamp=none -s "$SHA1" -i "$BUNDLE_ID" "$APP" 2>&1)"; then
+SIGN_ARGS=(--force -s "$SHA1" -i "$BUNDLE_ID")
+if [[ "$IDENTITY" == "Developer ID Application"* ]]; then
+    SIGN_ARGS+=(--options runtime --timestamp --entitlements Resources/Snappier.entitlements)
+else
+    SIGN_ARGS+=(--timestamp=none)
+fi
+
+if ! output="$(codesign "${SIGN_ARGS[@]}" "$APP" 2>&1)"; then
     echo "$output" >&2
     if grep -qE 'CSSMERR_TP_NOT_TRUSTED|errSecInternalComponent' <<<"$output"; then
         # Export the public certificate (no private key) outside the repo so the
