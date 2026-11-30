@@ -223,11 +223,14 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em;
 
 /* Get it */
 .steps { list-style: none; counter-reset: s; margin: 0 0 32px; padding: 0; max-width: 760px; }
-.steps li { counter-increment: s; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; padding: 18px 0; border-top: 1px solid var(--line); }
-.steps li::before { content: counter(s); grid-row: span 2; width: 32px; height: 32px; border-radius: 50%; border: 2px dashed var(--violet); color: var(--violet); font-weight: 800; display: grid; place-items: center; font-size: .95rem; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; padding: 18px 0; border-top: 1px solid var(--line); align-items: center; }
+.steps li::before { content: counter(s); width: 32px; height: 32px; border-radius: 50%; border: 2px dashed var(--violet); color: var(--violet); font-weight: 800; display: grid; place-items: center; font-size: .95rem; }
 .steps p { margin: 0; }
 .steps pre { margin: 8px 0 0; padding: 12px 14px; background: var(--sheet); border: 1px solid var(--line); border-radius: 9px; overflow-x: auto; font-size: .92rem; }
-.req { color: var(--mute); max-width: 40em; }
+.steps a { font-weight: 700; }
+.source { max-width: 760px; border-top: 1px solid var(--line); padding-top: 18px; color: var(--mute); }
+.source summary { cursor: pointer; color: var(--ink); font-weight: 700; }
+.source pre { margin: 12px 0; padding: 12px 14px; background: var(--sheet); border: 1px solid var(--line); border-radius: 9px; overflow-x: auto; font-size: .92rem; color: var(--ink); }
 
 footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--mute); font-size: .92rem; }
 footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
@@ -339,10 +342,10 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
     <h1 id="hero-title">Select. Mark it up.<br> Copy. Move on.</h1>
     <p class="lede">Snappier is a small, free menu bar app for macOS that takes screenshots and short screen recordings, and lets you annotate them before you paste. No account, no cloud, no subscription.</p>
     <div class="cta">
-      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/tag/v1.0.0">Get Snappier 1.0</a>
+      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg">Download for Mac</a>
       <button class="btn btn-ghost" type="button" id="try-btn">Try it on this page</button>
     </div>
-    <p class="fine">Free and <a href="https://github.com/jmiralva/snappier">open source</a> under MIT. For macOS 27. You build it yourself in a few minutes.</p>
+    <p class="fine">Free and <a href="https://github.com/jmiralva/snappier">open source</a> under MIT. For macOS 27. The first time you open it, <a href="#get">confirm it in System Settings</a>.</p>
     <div class="sel" id="sel" aria-hidden="true"><span class="readout" id="readout"></span></div>
   </section>
 </div>
@@ -488,18 +491,25 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
 
 <section class="block" id="get">
   <div class="wrap">
-    <h2>Build it in three commands.</h2>
-    <p class="intro">Snappier isn't notarized by Apple, so you build it from source. A local certificate signs it, so macOS remembers your Screen Recording permission across updates.</p>
+    <h2>Install it in a minute.</h2>
+    <p class="intro">Snappier is free and isn't notarized by Apple, which needs a paid developer account. So the first time you open it, macOS asks you to confirm. You only do this once.</p>
     <ol class="steps">
-      <li><p>Clone the repository.</p><pre><code>git clone https://github.com/jmiralva/snappier.git
-cd snappier</code></pre></li>
-      <li><p>Create the signing certificate, once per Mac. Click Always Allow when your Keychain asks.</p><pre><code>scripts/setup-signing.sh</code></pre></li>
-      <li><p>Build, install to Applications, and launch.</p><pre><code>scripts/install.sh</code></pre></li>
+      <li><p><a href="https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg">Download Snappier.dmg</a>, open it, and drag Snappier onto Applications.</p></li>
+      <li><p>Open Snappier. macOS says it can't verify the app: click Done.</p></li>
+      <li><p>In System Settings › Privacy &amp; Security, click Open Anyway next to the message about Snappier, then confirm. Snappier appears in your menu bar.</p></li>
     </ol>
-    <p class="req">You'll need macOS 27, Xcode, and Homebrew's OpenSSL 3 (<code>brew install openssl@3</code>). The <a href="https://github.com/jmiralva/snappier#readme">README</a> covers permissions, every shortcut, and updating.</p>
-    <div class="cta" style="margin-top:28px">
-      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/tag/v1.0.0">Get Snappier 1.0</a>
+    <div class="cta" style="margin-bottom:40px">
+      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg">Download for Mac</a>
     </div>
+    <details class="source">
+      <summary>Rather build it from source?</summary>
+      <p>Clone the repository, create a local signing certificate once, then build and install. You'll need Xcode and Homebrew's OpenSSL 3 (<code>brew install openssl@3</code>).</p>
+      <pre><code>git clone https://github.com/jmiralva/snappier.git
+cd snappier
+scripts/setup-signing.sh
+scripts/install.sh</code></pre>
+      <p>The <a href="https://github.com/jmiralva/snappier#readme">README</a> covers permissions, updating, and every setting.</p>
+    </details>
   </div>
 </section>
 
