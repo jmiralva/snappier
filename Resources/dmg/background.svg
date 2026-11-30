@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="420" viewBox="0 0 660 420">
+  <!-- Source for background.png / background@2x.png (rendered by scripts/render-dmg-background.js).
+       Finder places the Snappier icon at (170, 190) and Applications at (490, 190). -->
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#F1ECFF"/>
+      <stop offset="1" stop-color="#FAF9FD"/>
+    </radialGradient>
+    <linearGradient id="arrow" x1="0" x2="1">
+      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7C5CFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="660" height="420" fill="url(#glow)"/>
+  <path d="M 262 184 Q 330 140 400 183" fill="none" stroke="url(#arrow)" stroke-width="4.5"
+        stroke-linecap="round"/>
+  <path d="M 395 168 L 402 184 L 385 186" fill="none" stroke="#7C5CFF" stroke-width="4.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="-apple-system, 'SF Pro Text', 'Inter', 'Helvetica Neue', Arial, sans-serif" text-anchor="middle">
+    <text x="330" y="338" font-size="17" font-weight="600" fill="#1D1B26">Drag Snappier to Applications</text>
+    <text x="330" y="364" font-size="12" fill="#6B6880">First launch: if macOS blocks it, open System Settings › Privacy &amp; Security › Open Anyway</text>
+  </g>
+</svg>

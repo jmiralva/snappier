@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds and signs Snappier, then packages it as build/Snappier.dmg:
-# a disk image holding Snappier.app and a shortcut to /Applications, so
-# installing is a drag.
+# Builds and signs Snappier, then packages it as build/Snappier.dmg: a disk
+# image whose window shows Snappier.app, an arrow, and a shortcut to
+# /Applications, so installing is a drag. The window layout is in
+# scripts/dmg-settings.py and the background in Resources/dmg/.
 #
 # Signing follows scripts/build.sh: the self-signed "Snappier Local Signing"
 # identity by default, or SNAPPIER_SIGN_IDENTITY. Keep releases on one identity:
@@ -34,14 +35,21 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/
 # https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg
 DMG="build/Snappier.dmg"
 
-staging="$(mktemp -d)"
-trap 'rm -rf "$staging"' EXIT
-ditto build/Snappier.app "$staging/Snappier.app"
-ln -s /Applications "$staging/Applications"
+# dmgbuild lays out the window (background, icon positions) without scripting
+# Finder. It lives in a private virtualenv under build/, created on first use.
+DMGBUILD_VERSION="2.0.0"
+VENV="build/.dmgbuild-venv"
+if ! "$VENV/bin/dmgbuild" --help >/dev/null 2>&1 \
+    || [[ "$("$VENV/bin/pip" show dmgbuild 2>/dev/null | awk '/^Version:/{print $2}')" != "$DMGBUILD_VERSION" ]]; then
+    rm -rf "$VENV"
+    python3 -m venv "$VENV"
+    "$VENV/bin/pip" install --quiet --disable-pip-version-check "dmgbuild==$DMGBUILD_VERSION"
+fi
 
 rm -f "$DMG"
-hdiutil create -quiet -volname "Snappier" -srcfolder "$staging" \
-    -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"
+"$VENV/bin/dmgbuild" -s scripts/dmg-settings.py \
+    -D app="$PWD/build/Snappier.app" -D root="$PWD" \
+    "Snappier" "$DMG"
 
 if [[ "$DEVELOPER_ID" == true ]]; then
     SHA1="$(security find-identity -p codesigning | awk -v id="$IDENTITY" 'index($0, id) {print $2; exit}')"
