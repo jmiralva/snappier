@@ -18,8 +18,8 @@ hide_extensions = ["Snappier.app"]
 # background@2x.png next to it is picked up for Retina displays.
 background = os.path.join(root, "Resources", "dmg", "background.png")
 
-# Must match Resources/dmg/background.svg (660 x 420 points).
-window_rect = ((200, 160), (660, 420))
+# Must match Resources/dmg/background.svg (660 x 440 points).
+window_rect = ((200, 140), (660, 440))
 default_view = "icon-view"
 show_status_bar = False
 show_tab_view = False
@@ -33,6 +33,6 @@ icon_size = 128
 text_size = 13
 arrange_by = None
 icon_locations = {
-    "Snappier.app": (170, 190),
-    "Applications": (490, 190),
+    "Snappier.app": (170, 170),
+    "Applications": (490, 170),
 }

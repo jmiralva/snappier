@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
   const dir = path.join(__dirname, '..', 'Resources', 'dmg');
   const browser = await chromium.launch();
   for (const [scale, name] of [[1, 'background.png'], [2, 'background@2x.png']]) {
-    const page = await browser.newPage({ viewport: { width: 660, height: 420 }, deviceScaleFactor: scale });
+    const page = await browser.newPage({ viewport: { width: 660, height: 440 }, deviceScaleFactor: scale });
     await page.goto('file://' + path.join(dir, 'background.svg'));
     await page.screenshot({ path: path.join(dir, name), omitBackground: false });
     await page.close();
