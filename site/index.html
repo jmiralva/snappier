@@ -634,8 +634,9 @@ cd snappier</code></pre></li>
     const root = el('div', 'try dim', document.body);
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-label', 'Mark up this page');
+    // Blur lives outside the clipped layer: a clipped ancestor would stop backdrop-filter from seeing the page.
+    const blurLayer = el('div', '', root);
     const ann = el('div', 'try-ann', root);
-    const blurLayer = el('div', '', ann);
     const svg = document.createElementNS(SVGNS, 'svg'); ann.appendChild(svg);
     const top = el('div', '', ann);
     const selBox = el('div', 'try-sel', root); selBox.hidden = true;
@@ -675,9 +676,15 @@ cd snappier</code></pre></li>
     T.ro.textContent = `${Math.round(r.w * dpr)} × ${Math.round(r.h * dpr)}`;
     const W = T.root.clientWidth, H = T.root.clientHeight;
     T.ann.style.clipPath = `inset(${r.y}px ${W - r.x - r.w}px ${H - r.y - r.h}px ${r.x}px)`;
+    [...T.blurLayer.children].forEach(clipBlur);
     if (T.bar) placeBar();
   }
 
+  function clipBlur(b) {
+    const s = T.sel, x = parseFloat(b.style.left) || 0, y = parseFloat(b.style.top) || 0;
+    const w = parseFloat(b.style.width) || 0, h = parseFloat(b.style.height) || 0;
+    b.style.clipPath = `inset(${Math.max(0, s.y - y)}px ${Math.max(0, x + w - s.x - s.w)}px ${Math.max(0, y + h - s.y - s.h)}px ${Math.max(0, s.x - x)}px)`;
+  }
   function rectFrom(a, b) {
     return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
   }
