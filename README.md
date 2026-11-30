@@ -17,6 +17,27 @@ No subscription, no account, no cloud, no analytics. Every capture lives as an o
 - **Change any shortcut,** global or in-app, in Settings.
 - **Launch at login** and stay out of the Dock.
 
+## Install
+
+Snappier needs the current macOS release (macOS 27). It targets only the latest version.
+
+1. Download [Snappier.dmg](https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg) from the [latest release](https://github.com/jmiralva/snappier/releases/latest).
+2. Open it and drag **Snappier** onto the **Applications** folder.
+3. Open Snappier from Applications. The first time, macOS says it can't verify that Snappier is free of malware: click **Done**.
+4. Open **System Settings › Privacy & Security**, scroll down to the Security section, and click **Open Anyway** next to the message about Snappier. Confirm with **Open Anyway** again and your password.
+
+You only do steps 3 and 4 once per Mac. Snappier appears in the menu bar, not the Dock.
+
+**Why the warning?** Snappier is free and isn't notarized by Apple, which requires a paid Apple Developer account. macOS shows that warning for every app it hasn't checked. If you'd rather not trust a prebuilt app, [build it from source](#build-from-source): the result is the same.
+
+If you prefer Terminal, this does the same as step 4:
+
+```sh
+xattr -d com.apple.quarantine /Applications/Snappier.app
+```
+
+**Updating:** quit Snappier from its menu, download the new DMG, and drag Snappier to Applications again, choosing **Replace**. Your captures, settings, and Screen Recording permission are kept, because every release is signed with the same certificate.
+
 ## Using Snappier
 
 Click the menu bar icon to open History. Right-click it for Settings, About, Launch at login, and Quit.
@@ -119,15 +140,11 @@ Settings has two tabs:
 
 Auto-delete is off by default. When it's on, it runs at launch and every hour, moves captures to the Trash (never deletes them outright), and only touches files Snappier created. It asks before moving captures that are already older than the period you pick.
 
-## Requirements
+## Build from source
 
-- The current macOS release (macOS 27). Snappier targets only the latest version.
-- Xcode, to build from source.
-- [Homebrew](https://brew.sh) OpenSSL 3, used once to create a local signing certificate: `brew install openssl@3`.
+You need Xcode and [Homebrew](https://brew.sh) OpenSSL 3 (`brew install openssl@3`), used once to create a local signing certificate.
 
-## Build and install
-
-Snappier isn't distributed as a download or notarized by Apple, so you build it yourself. It's signed with a self-signed certificate that lives only in your Keychain. That's free and needs no Apple account, and because every build is signed with the same certificate, macOS keeps your Screen Recording permission across rebuilds instead of asking again each time.
+Builds are signed with a self-signed certificate that lives only in your Keychain. That's free and needs no Apple account, and because every build is signed with the same certificate, macOS keeps your Screen Recording permission across rebuilds instead of asking again each time. Your builds use your own certificate, so switching between a downloaded release and your own build asks for Screen Recording again.
 
 1. Clone the repository and open a Terminal in it:
 
@@ -159,6 +176,7 @@ The scripts:
 - `scripts/setup-signing.sh`: creates the "Snappier Local Signing" certificate in your login Keychain. Safe to run again; it does nothing if the certificate exists. The certificate and its key never leave your Mac.
 - `scripts/build.sh`: builds a release version and signs `build/Snappier.app`.
 - `scripts/install.sh`: runs the build, replaces `/Applications/Snappier.app`, and launches it.
+- `scripts/package-dmg.sh`: runs the build and packages `build/Snappier.dmg` for a release. Set `SNAPPIER_SIGN_IDENTITY` to sign with a Developer ID, and `SNAPPIER_NOTARY_PROFILE` to a `notarytool` Keychain profile to notarize it.
 
 Always run the installed app in `/Applications`. Running the binary from `.build` or with `swift run` makes macOS attribute Screen Recording to Terminal instead of Snappier.
 

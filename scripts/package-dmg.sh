@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Builds and signs Snappier, then packages it as build/Snappier.dmg:
+# a disk image holding Snappier.app and a shortcut to /Applications, so
+# installing is a drag.
+#
+# Signing follows scripts/build.sh: the self-signed "Snappier Local Signing"
+# identity by default, or SNAPPIER_SIGN_IDENTITY. Keep releases on one identity:
+# macOS ties the Screen Recording permission to it, so changing it makes every
+# user grant the permission again.
+#
+# Notarization runs only when SNAPPIER_NOTARY_PROFILE names a notarytool
+# Keychain profile (create one with `xcrun notarytool store-credentials`), and
+# needs a Developer ID identity. Without it the DMG is not notarized and macOS
+# asks users to approve Snappier once in System Settings.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+IDENTITY="${SNAPPIER_SIGN_IDENTITY:-Snappier Local Signing}"
+NOTARY_PROFILE="${SNAPPIER_NOTARY_PROFILE:-}"
+DEVELOPER_ID=false
+[[ "$IDENTITY" == "Developer ID Application"* ]] && DEVELOPER_ID=true
+
+if [[ -n "$NOTARY_PROFILE" && "$DEVELOPER_ID" == false ]]; then
+    echo "SNAPPIER_NOTARY_PROFILE is set, but Apple only notarizes apps signed with a" >&2
+    echo "Developer ID. Set SNAPPIER_SIGN_IDENTITY to your \"Developer ID Application: ...\" identity." >&2
+    exit 1
+fi
+
+scripts/build.sh
+
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Snappier.app/Contents/Info.plist)"
+# A fixed name keeps the download link stable across releases:
+# https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg
+DMG="build/Snappier.dmg"
+
+staging="$(mktemp -d)"
+trap 'rm -rf "$staging"' EXIT
+ditto build/Snappier.app "$staging/Snappier.app"
+ln -s /Applications "$staging/Applications"
+
+rm -f "$DMG"
+hdiutil create -quiet -volname "Snappier" -srcfolder "$staging" \
+    -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"
+
+if [[ "$DEVELOPER_ID" == true ]]; then
+    SHA1="$(security find-identity -p codesigning | awk -v id="$IDENTITY" 'index($0, id) {print $2; exit}')"
+    codesign --force --timestamp -s "$SHA1" "$DMG"
+fi
+
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    echo "Submitting $DMG for notarization (this usually takes a few minutes)..."
+    xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+else
+    echo "Not notarized: set SNAPPIER_NOTARY_PROFILE to notarize."
+fi
+
+hdiutil verify -quiet "$DMG"
+echo "Packaged $DMG (Snappier $VERSION)"
+shasum -a 256 "$DMG"
