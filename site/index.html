@@ -1,0 +1,915 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snappier: screenshots for your Mac's menu bar</title>
+<meta name="description" content="A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. No account, no cloud.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --violet: #7C5CFF;
+  --violet-deep: #5C3EE0;
+  --ink: #17122B;
+  --mute: #625C78;
+  --paper: #F5F4FA;
+  --sheet: #FFFFFF;
+  --line: #DDD9EA;
+  --red: #F53833;
+  --yellow: #FFD60A;
+  --blue: #0A85FF;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #EEEBFA;
+    --mute: #A29CB8;
+    --paper: #110E1C;
+    --sheet: #1B1729;
+    --line: #2E2943;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ink: #EEEBFA; --mute: #A29CB8; --paper: #110E1C; --sheet: #1B1729;
+  --line: #2E2943; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Schibsted Grotesk", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--violet); outline-offset: 3px; border-radius: 6px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+.toolbar, .tools, .try-bar { --icon-knockout: var(--sheet); }
+.try-bar { --icon-knockout: #fff; }
+.tools { --icon-knockout: var(--paper); }
+.ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* Header */
+.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem; text-decoration: none; }
+.brand img { width: 32px; height: 32px; }
+.top nav { display: flex; gap: 22px; font-size: .95rem; }
+.top nav a { text-decoration: none; color: var(--mute); }
+.top nav a:hover { color: var(--ink); }
+
+/* Hero */
+.hero { position: relative; padding: 72px 0 96px; }
+.hero h1 {
+  font-size: clamp(3rem, 9vw, 7.25rem);
+  line-height: .95;
+  font-weight: 800;
+  letter-spacing: -.035em;
+  margin: 0 0 56px;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hero p.lede { font-size: clamp(1.15rem, 2vw, 1.35rem); color: var(--mute); max-width: 34em; margin: 0 0 36px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; position: relative; z-index: 3; }
+.btn {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 14px 22px; border-radius: 12px; cursor: pointer;
+  font-weight: 700; font-size: 1rem; text-decoration: none;
+  border: 1.5px solid transparent; background: none;
+}
+.btn-primary { background: var(--violet); color: #fff; }
+.btn-primary:hover { background: var(--violet-deep); }
+.btn-ghost { border: 1.5px dashed var(--violet); color: var(--ink); }
+.btn-ghost:hover { background: color-mix(in srgb, var(--violet) 10%, transparent); }
+.fine { color: var(--mute); font-size: .92rem; margin-top: 18px; }
+
+.sel {
+  position: absolute; z-index: 2; pointer-events: none;
+  border: 2px dashed var(--violet);
+  background: color-mix(in srgb, var(--violet) 7%, transparent);
+  opacity: 0;
+}
+.sel.on { opacity: 1; }
+.sel::before, .sel::after, .try-sel::before, .try-sel::after { content: ""; position: absolute; background: var(--violet); }
+/* crosshair on the lower-right corner, like the icon */
+.sel::before, .try-sel::before { width: 26px; height: 2px; right: -14px; bottom: -2px; }
+.sel::after, .try-sel::after { width: 2px; height: 26px; right: -2px; bottom: -14px; }
+.readout {
+  position: absolute; right: 0; top: calc(100% + 18px);
+  background: rgba(0,0,0,.75); color: #fff;
+  font: 500 12px/1 system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 8px; border-radius: 6px; white-space: nowrap;
+}
+
+/* Sections */
+section.block { padding: 88px 0; border-top: 1px solid var(--line); }
+.block h2 { font-size: clamp(2rem, 4.2vw, 3.1rem); line-height: 1.05; letter-spacing: -.025em; font-weight: 800; margin: 0 0 18px; max-width: 16ch; }
+.block p.intro { color: var(--mute); max-width: 36em; margin: 0 0 48px; font-size: 1.15rem; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 56px; align-items: start; }
+.split.flip { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+
+/* Plain feature lists */
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.list li:first-child { border-top: 1px solid var(--line); }
+.list strong { display: block; font-weight: 700; }
+.list span { color: var(--mute); font-size: .95rem; }
+
+/* Capture modes */
+.modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.mode .frame {
+  aspect-ratio: 16 / 10; border-radius: 10px; background: var(--sheet);
+  border: 1px solid var(--line); position: relative; overflow: hidden; margin-bottom: 16px;
+}
+.mode h3 { margin: 0 0 4px; font-size: 1.2rem; }
+.mode p { margin: 0; color: var(--mute); font-size: .98rem; }
+.win { position: absolute; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
+.win::before { content: ""; position: absolute; left: 8px; top: 7px; width: 26px; height: 6px;
+  background: radial-gradient(circle, var(--line) 3px, transparent 3.5px) 0 0 / 10px 6px repeat-x; }
+.dash { position: absolute; border: 2px dashed var(--violet); background: color-mix(in srgb, var(--violet) 10%, transparent); }
+.solid { position: absolute; border: 2.5px solid var(--violet); background: color-mix(in srgb, var(--violet) 10%, transparent); border-radius: 7px; }
+
+/* Annotation section */
+.annotate { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); gap: 48px; align-items: start; }
+.tools { list-style: none; margin: 0; padding: 0; }
+.tools button {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 2px 14px; width: 100%;
+  text-align: left; background: none; border: 0; border-left: 2px solid var(--line);
+  padding: 10px 0 10px 16px; cursor: pointer; color: var(--mute);
+}
+.tools button .ico { grid-row: span 2; margin-top: 2px; }
+.tools strong { color: var(--ink); font-weight: 700; }
+.tools .desc { font-size: .95rem; display: none; }
+.tools button[aria-current="true"] { border-left-color: var(--violet); color: var(--ink); }
+.tools button[aria-current="true"] .ico { color: var(--violet); }
+.tools button[aria-current="true"] .desc { display: block; color: var(--mute); }
+.tools-note { color: var(--mute); font-size: .95rem; margin: 20px 0 0; max-width: 30em; }
+
+.editor { margin: 0; background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 30px 60px -30px rgba(40, 20, 120, .35); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line); align-items: center; }
+.toolbar .t { display: grid; place-items: center; width: 34px; height: 30px; border-radius: 8px; color: var(--mute); transition: background .2s, color .2s; }
+.toolbar .t.active { background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--ink); }
+.toolbar .t .ico { width: 18px; height: 18px; }
+.swatches { display: flex; gap: 6px; margin-left: auto; padding-left: 8px; }
+.swatches i { width: 14px; height: 14px; border-radius: 50%; display: block; transition: box-shadow .2s; }
+.swatches i.active { box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3.5px currentColor; }
+.canvas { position: relative; padding: 32px 40px; background: color-mix(in srgb, var(--paper) 70%, var(--sheet)); overflow: hidden; }
+
+/* The "screenshot" stays light in both themes, like a real capture would */
+.shot {
+  --s-ink: #17122B; --s-mute: #625C78; --s-line: #E4E1EE;
+  background: #fff; color: var(--s-ink); border: 1px solid var(--s-line); border-radius: 8px;
+  padding: 22px 24px; position: relative; isolation: isolate;
+}
+.shot .row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--s-line); font-size: .92rem; position: relative; }
+.shot .row:last-of-type { border-bottom: 0; }
+.shot .row b { font-weight: 500; }
+.shot .row > span { color: var(--s-mute); }
+.shot .title { font-weight: 700; margin-bottom: 8px; }
+.shot .pay { margin-top: 14px; display: inline-block; padding: 8px 16px; border-radius: 8px; background: var(--s-ink); color: #fff; font-weight: 700; font-size: .9rem; }
+.shot .hlwrap { position: relative; color: var(--s-ink); }
+.annot { position: absolute; inset: 0; pointer-events: none; overflow: visible; width: 100%; height: 100%; }
+.marker { position: absolute; width: 28px; height: 28px; border-radius: 50%; background: var(--red); color: #fff; font: 700 14px/28px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px #fff; }
+.shot .row > .marker { color: #fff; }
+.shot .row .marker { left: -40px; top: 50%; margin-top: -14px; }
+.label { position: absolute; color: var(--red); font: 700 1rem/1.2 system-ui, sans-serif; white-space: nowrap;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff; }
+
+/* Demo steps: each annotation appears when its step is reached */
+.d-stroke { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.d-stroke.on { stroke-dashoffset: 0; transition: stroke-dashoffset .7s cubic-bezier(.4,0,.2,1); }
+.d-fade { opacity: 0; }
+.d-fade.on { opacity: 1; transition: opacity .2s .55s; }
+.d-type { clip-path: inset(0 100% 0 0); }
+.d-type.on { clip-path: inset(0 0 0 0); transition: clip-path .8s steps(16); }
+.d-pop { transform: scale(0); }
+.d-pop.on { transform: none; transition: transform .35s cubic-bezier(.3,1.6,.5,1) var(--delay, 0s); }
+.d-sweep { position: absolute; inset: -1px -4px; z-index: -1; background: var(--yellow); opacity: .55; border-radius: 2px; transform: scaleX(0); transform-origin: left; }
+.d-sweep.on { transform: none; transition: transform .5s ease-out; }
+.d-blur.on { filter: blur(5px); transition: filter .6s; }
+.cropframe { position: absolute; inset: 22px 34px 22px 22px; border: 2px dashed #fff; box-shadow: 0 0 0 999px rgba(17, 12, 36, .45); opacity: 0; pointer-events: none; }
+.cropframe.on { opacity: 1; transition: opacity .5s; }
+.snap * { transition: none !important; }
+.replay { margin-top: 14px; background: none; border: 0; color: var(--mute); cursor: pointer; display: inline-flex; gap: 8px; align-items: center; padding: 4px 0; font-size: .95rem; }
+.replay:hover { color: var(--ink); }
+.replay[hidden] { display: none; }
+
+/* History mock */
+.history { background: var(--sheet); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: 0 30px 60px -30px rgba(40, 20, 120, .35); }
+.search { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 9px; background: var(--paper); border: 1px solid var(--line); font-size: .95rem; }
+.search svg { flex: none; color: var(--mute); }
+.search .caret { width: 1.5px; height: 1.1em; background: var(--violet); margin-left: -6px; }
+.day { color: var(--mute); font-size: .85rem; font-weight: 500; margin: 16px 2px 8px; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.thumb { aspect-ratio: 4 / 3; border-radius: 7px; background: var(--paper); border: 1px solid var(--line); position: relative; overflow: hidden; }
+.thumb.dim { opacity: .3; }
+.thumb.match { border: 2.5px solid var(--violet); }
+.thumb i { position: absolute; display: block; border-radius: 2px; background: var(--line); height: 5px; }
+.thumb .vid { position: absolute; right: 6px; bottom: 6px; font: 600 10px/1 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.6); padding: 3px 5px; border-radius: 4px; }
+
+/* Local */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; margin: 0; }
+.facts div { padding: 22px 0; border-top: 1px solid var(--line); }
+.facts dt { font-weight: 700; font-size: 1.15rem; margin-bottom: 4px; }
+.facts dd { margin: 0; color: var(--mute); }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em; }
+
+/* Get it */
+.steps { list-style: none; counter-reset: s; margin: 0 0 32px; padding: 0; max-width: 760px; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; padding: 18px 0; border-top: 1px solid var(--line); align-items: center; }
+.steps li::before { content: counter(s); width: 32px; height: 32px; border-radius: 50%; border: 2px dashed var(--violet); color: var(--violet); font-weight: 800; display: grid; place-items: center; font-size: .95rem; }
+.steps p { margin: 0; }
+.steps pre { margin: 8px 0 0; padding: 12px 14px; background: var(--sheet); border: 1px solid var(--line); border-radius: 9px; overflow-x: auto; font-size: .92rem; }
+.steps a { font-weight: 700; }
+.source { max-width: 760px; border-top: 1px solid var(--line); padding-top: 18px; color: var(--mute); }
+.source summary { cursor: pointer; color: var(--ink); font-weight: 700; }
+.source pre { margin: 12px 0; padding: 12px 14px; background: var(--sheet); border: 1px solid var(--line); border-radius: 9px; overflow-x: auto; font-size: .92rem; color: var(--ink); }
+
+footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--mute); font-size: .92rem; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+
+/* Try it: mark up this page */
+.try { position: fixed; inset: 0; z-index: 1000; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; }
+.try.dim { background: rgba(17, 12, 36, .4); }
+.try.editing { cursor: default; }
+.try.editing .try-ann { cursor: crosshair; }
+.try-sel { position: absolute; border: 2px dashed var(--violet); box-shadow: 0 0 0 100vmax rgba(17, 12, 36, .4); pointer-events: none; }
+.try.editing .try-sel { border-style: solid; }
+.try.editing .try-sel::before, .try.editing .try-sel::after { display: none; }
+.try-sel.flash { animation: flash .35s ease-out; }
+@keyframes flash { from { background: rgba(255,255,255,.9); } to { background: transparent; } }
+.try-ann { position: absolute; inset: 0; }
+.try-ann svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.try-blur { position: absolute; -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); }
+.try-text {
+  position: absolute; min-width: 4px; outline: none; cursor: text; white-space: pre;
+  font: 700 20px/1.2 system-ui, -apple-system, sans-serif;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff;
+  transform: translateY(-50%);
+}
+.try-text:empty::before { content: "Type here"; opacity: .55; }
+.try-marker { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; color: #fff; font: 700 15px/30px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px #fff; }
+.try-tip {
+  position: absolute; left: 50%; top: 16px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; white-space: nowrap;
+  background: #17122B; color: #fff; padding: 8px 8px 8px 16px; border-radius: 999px;
+  font-size: .95rem; box-shadow: 0 10px 30px rgba(0,0,0,.25); cursor: default;
+}
+.try-tip button { background: rgba(255,255,255,.14); border: 0; color: #fff; border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: .9rem; }
+.try-bar {
+  position: absolute; display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
+  padding: 6px; border-radius: 12px; background: #fff; color: #17122B;
+  box-shadow: 0 12px 36px rgba(17, 12, 36, .3), 0 0 0 1px rgba(17, 12, 36, .08);
+  max-width: calc(100vw - 16px); cursor: default;
+}
+.try-bar button { display: grid; place-items: center; min-width: 36px; height: 34px; border: 0; border-radius: 8px; background: none; color: #625C78; cursor: pointer; padding: 0 8px; }
+.try-bar button:hover { background: #F0EEF7; color: #17122B; }
+.try-bar button[aria-pressed="true"] { background: color-mix(in srgb, var(--violet) 18%, transparent); color: #17122B; }
+.try-bar .sep { width: 1px; height: 22px; background: #E4E1EE; margin: 0 4px; }
+.try-bar .sw { min-width: 26px; padding: 0; }
+.try-bar .sw i { width: 16px; height: 16px; border-radius: 50%; display: block; }
+.try-bar .sw[aria-pressed="true"] { background: none; }
+.try-bar .sw[aria-pressed="true"] i { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px currentColor; }
+.try-bar .done { background: var(--violet); color: #fff; font-weight: 700; padding: 0 14px; margin-left: 4px; }
+.try-bar .done:hover { background: var(--violet-deep); color: #fff; }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; z-index: 1001;
+  background: #17122B; color: #fff; padding: 12px 18px; border-radius: 12px; max-width: calc(100vw - 32px);
+  box-shadow: 0 10px 30px rgba(0,0,0,.25); transition: opacity .25s, transform .25s; pointer-events: none;
+}
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+@media (max-width: 860px) {
+  .split, .split.flip, .annotate { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .split.flip .history { order: 2; }
+  .annotate .editor-col { order: -1; }
+  .modes { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .mode .frame { aspect-ratio: 16 / 7; }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .wrap { padding: 0 16px; }
+  .top nav a.hide-sm { display: none; }
+  .hero { padding: 40px 0 64px; }
+  .hero h1 br { display: none; }
+  section.block { padding: 64px 0; }
+  .canvas { padding: 20px 14px 20px 30px; }
+  .shot { padding: 16px; }
+  .shot .row .marker { left: -30px; width: 24px; height: 24px; line-height: 24px; margin-top: -12px; font-size: 12px; }
+  .swatches { display: none; }
+  .cropframe { inset: 10px 8px 10px 10px; }
+  .try-tip { font-size: .85rem; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-rect" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19L18 6M10 5.5h8.5V14"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M3 15c3-8 7-9 6-4-1 4-4 8-1 8 4 0 5-12 9-12 2 0 1 5-1 7"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M2.5 18.5L8 5.5l5.5 13M4.6 13.6h6.8"/><path d="M21.5 11.2v7.3M21.5 14.9a3.4 3.6 0 11-6.8 0 3.4 3.6 0 016.8 0z"/></symbol>
+  <symbol id="i-hl" viewBox="0 0 24 24"><path d="M3 20h18" stroke-width="3.5" opacity=".4"/><path d="M8 15.5l1-3.5 7.5-7.5 3 3L12 15l-4 .5z"/></symbol>
+  <symbol id="i-num" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="none"/><path d="M10.3 9.4l2.2-1.6v8.6" stroke="var(--icon-knockout, #fff)" stroke-width="2"/></symbol>
+  <symbol id="i-blur" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9.7h4.5V5M7.5 9.7H12v4.6H7.5zM12 9.7h4.5V5M16.5 9.7H21M16.5 9.7v4.6H12M7.5 14.3H3M7.5 14.3V19M16.5 14.3V19" /><g fill="currentColor" stroke="none"><rect x="7.5" y="5" width="4.5" height="4.7"/><rect x="16.5" y="5" width="4.5" height="4.7" rx="1"/><rect x="3" y="9.7" width="4.5" height="4.6"/><rect x="12" y="9.7" width="4.5" height="4.6"/><rect x="7.5" y="14.3" width="4.5" height="4.7"/><rect x="16.5" y="14.3" width="4.5" height="4.7"/></g></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M7 3v14h14M3 7h14v14"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5L4 10l5 5"/><path d="M4 10h10a6 6 0 010 12h-2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4 12a8 8 0 108-8H8"/><path d="M10 1L7 4l3 3"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="#"><img src="icon.svg" alt="" width="32" height="32">Snappier</a>
+    <nav>
+      <a class="hide-sm" href="#annotate">Features</a>
+      <a class="hide-sm" href="#get">Install</a>
+      <a href="https://github.com/jmiralva/snappier">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="hero" id="hero" aria-labelledby="hero-title">
+    <h1 id="hero-title">Select. Mark it up.<br> Copy. Move on.</h1>
+    <p class="lede">Snappier is a small, free menu bar app for macOS that takes screenshots and short screen recordings, and lets you annotate them before you paste. No account, no cloud, no subscription.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg">Download for Mac</a>
+      <button class="btn btn-ghost" type="button" id="try-btn">Try it on this page</button>
+    </div>
+    <p class="fine">Free and <a href="https://github.com/jmiralva/snappier">open source</a> under MIT. For macOS 27. The first time you open it, <a href="#get">confirm it in System Settings</a>.</p>
+    <div class="sel" id="sel" aria-hidden="true"><span class="readout" id="readout"></span></div>
+  </section>
+</div>
+
+<section class="block" id="capture">
+  <div class="wrap">
+    <h2>Three ways to capture.</h2>
+    <p class="intro">Start a capture from any app with a keyboard shortcut. A size readout and a pixel magnifier follow your cursor, so you can line things up exactly. Screenshots save at full Retina resolution, without the cursor or the window shadow.</p>
+    <div class="modes">
+      <div class="mode">
+        <div class="frame" aria-hidden="true">
+          <div class="win" style="left:8%;top:12%;width:58%;height:66%"></div>
+          <div class="win" style="left:44%;top:30%;width:48%;height:58%"></div>
+          <div class="dash" style="left:20%;top:26%;width:46%;height:42%"></div>
+        </div>
+        <h3>An area</h3>
+        <p>Drag over exactly the part of the screen you want.</p>
+      </div>
+      <div class="mode">
+        <div class="frame" aria-hidden="true">
+          <div class="win" style="left:8%;top:12%;width:58%;height:66%"></div>
+          <div class="win" style="left:44%;top:30%;width:48%;height:58%;z-index:1"></div>
+          <div class="solid" style="left:44%;top:30%;width:48%;height:58%;z-index:2"></div>
+        </div>
+        <h3>A window</h3>
+        <p>Hover over a window and click it.</p>
+      </div>
+      <div class="mode">
+        <div class="frame" aria-hidden="true">
+          <div class="win" style="left:8%;top:12%;width:58%;height:66%"></div>
+          <div class="win" style="left:44%;top:30%;width:48%;height:58%"></div>
+          <div class="dash" style="left:3%;top:4%;width:94%;height:92%"></div>
+        </div>
+        <h3>The whole screen</h3>
+        <p>Take the full display in one go.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="annotate">
+  <div class="wrap">
+    <h2>Annotate, then paste it anywhere.</h2>
+    <p class="intro">The Editor opens the moment you capture. Point things out, hide what shouldn't be shared, and copy the result to paste into any app. It's saved to History at the same time.</p>
+    <div class="annotate">
+      <div>
+        <ul class="tools" id="tools">
+          <li><button type="button" data-i="0"><svg class="ico"><use href="#i-rect"/></svg><strong>Rectangle</strong><span class="desc">Frame the part that matters. Hold Shift for a square.</span></button></li>
+          <li><button type="button" data-i="1"><svg class="ico"><use href="#i-arrow"/></svg><strong>Arrow</strong><span class="desc">Point straight at it.</span></button></li>
+          <li><button type="button" data-i="2"><svg class="ico"><use href="#i-text"/></svg><strong>Text</strong><span class="desc">Say what to do. Text gets a thin outline so it reads on any background.</span></button></li>
+          <li><button type="button" data-i="3"><svg class="ico"><use href="#i-num"/></svg><strong>Numbered markers</strong><span class="desc">Walk someone through steps. Each click places the next number.</span></button></li>
+          <li><button type="button" data-i="4"><svg class="ico"><use href="#i-hl"/></svg><strong>Highlighter</strong><span class="desc">Mark a word or a line without covering it.</span></button></li>
+          <li><button type="button" data-i="5"><svg class="ico"><use href="#i-pen"/></svg><strong>Pen</strong><span class="desc">Circle anything freehand, in any of six colors.</span></button></li>
+          <li><button type="button" data-i="6"><svg class="ico"><use href="#i-blur"/></svg><strong>Blur</strong><span class="desc">Hide an email address, a name, or anything private.</span></button></li>
+          <li><button type="button" data-i="7"><svg class="ico"><use href="#i-crop"/></svg><strong>Crop</strong><span class="desc">Trim the capture to just what's needed.</span></button></li>
+        </ul>
+        <p class="tools-note">Six colors and three line widths. Every annotation stays editable: select, move, resize, or delete it, even after you've saved.</p>
+      </div>
+
+      <div class="editor-col">
+        <figure class="editor" id="demo" aria-label="The Snappier Editor marking up a screenshot of an invoice: a rectangle and arrow on the Pay now button, a text note, numbered markers, a highlighted due date, a circled total, a blurred email address, and a crop">
+          <div class="toolbar" aria-hidden="true">
+            <span class="t" data-tool="0"><svg class="ico"><use href="#i-rect"/></svg></span>
+            <span class="t" data-tool="1"><svg class="ico"><use href="#i-arrow"/></svg></span>
+            <span class="t" data-tool="2"><svg class="ico"><use href="#i-text"/></svg></span>
+            <span class="t" data-tool="3"><svg class="ico"><use href="#i-num"/></svg></span>
+            <span class="t" data-tool="4"><svg class="ico"><use href="#i-hl"/></svg></span>
+            <span class="t" data-tool="5"><svg class="ico"><use href="#i-pen"/></svg></span>
+            <span class="t" data-tool="6"><svg class="ico"><use href="#i-blur"/></svg></span>
+            <span class="t" data-tool="7"><svg class="ico"><use href="#i-crop"/></svg></span>
+            <span class="swatches"><i data-c="red" style="background:#F53833;color:#F53833"></i><i style="background:#FF9400"></i><i data-c="yellow" style="background:#FFD60A;color:#E0B800"></i><i style="background:#33C759"></i><i data-c="blue" style="background:#0A85FF;color:#0A85FF"></i><i style="background:#17122B;outline:1px solid var(--line)"></i></span>
+          </div>
+          <div class="canvas" id="canvas">
+            <div class="shot" id="shot">
+              <div class="title">Invoice #2041</div>
+              <div class="row"><b>Billed to</b><span class="d-blur" data-step="6">dana.reyes@example.com</span></div>
+              <div class="row"><b>Plan</b><span>Team, yearly</span><span class="marker d-pop" data-step="3" style="--delay:0s">1</span></div>
+              <div class="row"><b>Due</b><span class="hlwrap"><i class="d-sweep" data-step="4"></i>December 15</span><span class="marker d-pop" data-step="3" style="--delay:.25s">2</span></div>
+              <div class="row"><b>Total</b><span id="total">$480.00</span><span class="marker d-pop" data-step="3" style="--delay:.5s">3</span></div>
+              <span class="pay" id="pay">Pay now</span>
+              <svg class="annot" aria-hidden="true">
+                <path id="d-rect" class="d-stroke" data-step="0" pathLength="1" fill="none" stroke="#F53833" stroke-width="3" stroke-linejoin="round"/>
+                <path id="d-arrow" class="d-stroke" data-step="1" pathLength="1" fill="none" stroke="#F53833" stroke-width="4" stroke-linecap="round"/>
+                <path id="d-head" class="d-fade" data-step="1" fill="#F53833"/>
+                <path id="d-pen" class="d-stroke" data-step="5" pathLength="1" fill="none" stroke="#0A85FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span class="label d-type" data-step="2" id="label">Click here first</span>
+            </div>
+            <div class="cropframe" data-step="7"></div>
+          </div>
+        </figure>
+        <button class="replay" id="replay" type="button" hidden><svg class="ico"><use href="#i-replay"/></svg>Play again</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="history">
+  <div class="wrap split flip">
+    <div class="history" role="img" aria-label="History searched for the word invoice, with two matching Screenshots highlighted">
+      <div class="search">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5" stroke-linecap="round"/></svg>
+        <span>invoice</span><span class="caret"></span>
+      </div>
+      <div class="day">Today</div>
+      <div class="grid">
+        <div class="thumb match"><i style="left:12%;top:18%;width:40%;height:7px;background:var(--mute);opacity:.5"></i><i style="left:12%;top:38%;width:70%"></i><i style="left:12%;top:52%;width:60%"></i><i style="left:12%;top:66%;width:66%"></i><i style="left:12%;top:80%;width:28%;height:8px;background:var(--ink);opacity:.6"></i></div>
+        <div class="thumb dim"><i style="left:10%;top:20%;width:80%;height:50%"></i></div>
+        <div class="thumb dim"><i style="left:15%;top:25%;width:30%;height:40%"></i><i style="left:52%;top:25%;width:30%;height:40%"></i><span class="vid">0:42</span></div>
+      </div>
+      <div class="day">Yesterday</div>
+      <div class="grid">
+        <div class="thumb dim"><i style="left:10%;top:15%;width:60%"></i><i style="left:10%;top:30%;width:76%"></i><i style="left:10%;top:45%;width:50%"></i></div>
+        <div class="thumb match"><i style="left:14%;top:16%;width:50%;height:7px;background:var(--mute);opacity:.5"></i><i style="left:14%;top:40%;width:66%"></i><i style="left:14%;top:56%;width:52%"></i></div>
+        <div class="thumb dim"><i style="left:25%;top:20%;width:50%;height:60%;border-radius:50%"></i></div>
+      </div>
+    </div>
+    <div>
+      <h2>Find any capture by the words in it.</h2>
+      <p class="intro" style="margin-bottom:32px">Click the menu bar icon to open History: every capture, by date. Snappier reads the text in your Screenshots on your Mac, so searching for “invoice” finds the invoice.</p>
+      <ul class="list">
+        <li><strong>Copy, edit, or drag out</strong><span>Click to copy, double-click to edit, or drag a capture into another app.</span></li>
+        <li><strong>Grab text from the screen</strong><span>Select any text you can see, even in an image, and it lands on the clipboard.</span></li>
+        <li><strong>Record a short video</strong><span>An area or a whole display as an MP4, with the mic if you want. Copied when you stop.</span></li>
+        <li><strong>Make the shortcuts yours</strong><span>Change any shortcut, global or in the app, in Settings.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="local">
+  <div class="wrap">
+    <h2>Your captures stay on your Mac.</h2>
+    <p class="intro">Snappier has nothing to sign in to and nowhere to upload to. It sends nothing off your Mac, ever.</p>
+    <dl class="facts">
+      <div><dt>Ordinary files</dt><dd>Screenshots are PNGs and recordings are MP4s, in <code>~/Pictures/Snappier</code> or a folder you pick.</dd></div>
+      <div><dt>Text recognition on device</dt><dd>Search and text capture use Apple's Vision framework, running on your Mac.</dd></div>
+      <div><dt>Tidies up after itself, if you want</dt><dd>Auto-delete moves old captures to the Trash after 1, 7, or 30 days, except the ones you keep.</dd></div>
+      <div><dt>Out of your way</dt><dd>Lives in the menu bar, launches at login if you like, and stays out of the Dock.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="block" id="get">
+  <div class="wrap">
+    <h2>Install it in a minute.</h2>
+    <p class="intro">Snappier is free and isn't notarized by Apple, which needs a paid developer account. So the first time you open it, macOS asks you to confirm. You only do this once.</p>
+    <ol class="steps">
+      <li><p><a href="https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg">Download Snappier.dmg</a>, open it, and drag Snappier onto Applications.</p></li>
+      <li><p>Open Snappier. macOS says it can't verify the app: click Done.</p></li>
+      <li><p>In System Settings › Privacy &amp; Security, click Open Anyway next to the message about Snappier, then confirm. Snappier appears in your menu bar.</p></li>
+    </ol>
+    <div class="cta" style="margin-bottom:40px">
+      <a class="btn btn-primary" href="https://github.com/jmiralva/snappier/releases/latest/download/Snappier.dmg">Download for Mac</a>
+    </div>
+    <details class="source">
+      <summary>Rather build it from source?</summary>
+      <p>Clone the repository, create a local signing certificate once, then build and install. You'll need Xcode and Homebrew's OpenSSL 3 (<code>brew install openssl@3</code>).</p>
+      <pre><code>git clone https://github.com/jmiralva/snappier.git
+cd snappier
+scripts/setup-signing.sh
+scripts/install.sh</code></pre>
+      <p>The <a href="https://github.com/jmiralva/snappier#readme">README</a> covers permissions, updating, and every setting.</p>
+    </details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Snappier is free software under the <a href="https://github.com/jmiralva/snappier/blob/main/LICENSE">MIT license</a>.</span>
+    <span>Made with ✨ by <a href="https://jmiralva.me/">Jorge Mir Alvarez</a></span>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const dpr = Math.max(2, Math.round(devicePixelRatio || 1));
+  const SVGNS = 'http://www.w3.org/2000/svg';
+
+  /* ---------- Annotation demo ---------- */
+  const demo = $('#demo'), shot = $('#shot');
+  function rel(el) {
+    const s = shot.getBoundingClientRect(), r = el.getBoundingClientRect();
+    return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height };
+  }
+  function layoutDemo() {
+    const p = rel($('#pay'));
+    const x = p.x - 6, y = p.y - 6, w = p.w + 12, h = p.h + 12;
+    $('#d-rect').setAttribute('d', `M${x} ${y}H${x + w}V${y + h}H${x}Z`);
+    const tx = p.x + p.w + 14, ty = p.y + p.h / 2, sx = tx + 64;
+    $('#d-arrow').setAttribute('d', `M${sx} ${ty - 4} Q ${tx + 34} ${ty + 6} ${tx + 8} ${ty}`);
+    $('#d-head').setAttribute('d', `M${tx - 2} ${ty} L${tx + 12} ${ty - 7} L${tx + 11} ${ty + 7} Z`);
+    const label = $('#label');
+    label.style.left = (sx + 8) + 'px';
+    label.style.top = (ty - label.offsetHeight / 2 - 4) + 'px';
+    const t = rel($('#total'));
+    const cx = t.x + t.w / 2, cy = t.y + t.h / 2, rx = t.w / 2 + 12, ry = t.h / 2 + 7;
+    let d = '';
+    for (let a = -200; a <= 175; a += 12) {
+      const r = a * Math.PI / 180, k = 1 + 0.05 * Math.sin(a / 40);
+      d += (d ? 'L' : 'M') + (cx + Math.cos(r) * rx * k).toFixed(1) + ' ' + (cy + Math.sin(r) * ry * k).toFixed(1);
+    }
+    $('#d-pen').setAttribute('d', d);
+  }
+  const stepColor = ['red', 'red', 'red', 'red', 'yellow', 'blue', 'red', 'red'];
+  const toolButtons = $$('#tools button');
+  let cur = -1, timer = null;
+  function setStep(n, onlyLastAnimates) {
+    clearTimeout(timer);
+    if (onlyLastAnimates) {
+      demo.classList.add('snap');
+      $$('[data-step]', demo).forEach(el => el.classList.toggle('on', +el.dataset.step < n));
+      demo.offsetWidth;
+      demo.classList.remove('snap');
+    }
+    cur = n;
+    $$('[data-step]', demo).forEach(el => el.classList.toggle('on', +el.dataset.step <= n));
+    $$('.toolbar .t', demo).forEach(el => el.classList.toggle('active', +el.dataset.tool === n));
+    $$('.swatches i', demo).forEach(el => el.classList.toggle('active', el.dataset.c === (stepColor[n] || 'red')));
+    toolButtons.forEach((b, i) => b.setAttribute('aria-current', i === n ? 'true' : 'false'));
+  }
+  function play() {
+    $('#replay').hidden = true;
+    demo.classList.add('snap'); setStep(-1); demo.offsetWidth; demo.classList.remove('snap');
+    let i = 0;
+    const tick = () => {
+      setStep(i);
+      i += 1;
+      if (i < toolButtons.length) timer = setTimeout(tick, i === 4 ? 1500 : 1300);
+      else $('#replay').hidden = false;
+    };
+    timer = setTimeout(tick, 300);
+  }
+  toolButtons.forEach((b, i) => b.addEventListener('click', () => { setStep(i, true); $('#replay').hidden = false; }));
+  $('#replay').addEventListener('click', play);
+  layoutDemo();
+  addEventListener('resize', layoutDemo);
+  if (document.fonts) document.fonts.ready.then(layoutDemo);
+  if (reduce || !('IntersectionObserver' in window)) {
+    setStep(toolButtons.length - 1);
+  } else {
+    setStep(-1);
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) { io.disconnect(); play(); }
+    }, { threshold: 0.45 });
+    io.observe(demo);
+  }
+
+  /* ---------- Hero Selection ---------- */
+  const hero = $('#hero'), sel = $('#sel'), readout = $('#readout'), title = $('#hero-title');
+  function headlineBox() {
+    const h = hero.getBoundingClientRect();
+    const r = document.createRange(); r.selectNodeContents(title);
+    const b = r.getBoundingClientRect();
+    return { x: b.left - h.left - 14, y: b.top - h.top - 10, w: b.width + 28, h: b.height + 20 };
+  }
+  function showHero(x, y, w, h) {
+    Object.assign(sel.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+    readout.textContent = `${Math.round(w * dpr)} × ${Math.round(h * dpr)}`;
+    sel.classList.add('on');
+  }
+  function intro() {
+    const b = headlineBox();
+    if (reduce) return showHero(b.x, b.y, b.w, b.h);
+    const start = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - start) / 900), e = 1 - Math.pow(1 - k, 3);
+      showHero(b.x, b.y, Math.max(2, b.w * e), Math.max(2, b.h * e));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => setTimeout(intro, 350));
+  addEventListener('resize', () => { const b = headlineBox(); showHero(b.x, b.y, b.w, b.h); });
+
+  /* ---------- Try it: mark up this page ---------- */
+  const COLORS = { Red: '#F53833', Orange: '#FF9400', Yellow: '#FFD60A', Green: '#33C759', Blue: '#0A85FF', Black: '#000000' };
+  const TOOLS = [
+    ['rect', 'Rectangle', 'i-rect'], ['arrow', 'Arrow', 'i-arrow'], ['pen', 'Pen', 'i-pen'], ['text', 'Text', 'i-text'],
+    ['hl', 'Highlighter', 'i-hl'], ['num', 'Numbered marker', 'i-num'], ['blur', 'Blur', 'i-blur'], ['crop', 'Crop', 'i-crop'],
+  ];
+  const toast = $('#toast');
+  let T = null;
+
+  function el(tag, cls, parent) { const e = document.createElement(tag); if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; }
+  function svgEl(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); T.svg.appendChild(e); return e; }
+  function icon(id) { return `<svg class="ico" aria-hidden="true"><use href="#${id}"/></svg>`; }
+
+  function startTry(trigger, pointerEvent) {
+    if (T) return;
+    const root = el('div', 'try dim', document.body);
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', 'Mark up this page');
+    // Blur lives outside the clipped layer: a clipped ancestor would stop backdrop-filter from seeing the page.
+    const blurLayer = el('div', '', root);
+    const ann = el('div', 'try-ann', root);
+    const svg = document.createElementNS(SVGNS, 'svg'); ann.appendChild(svg);
+    const top = el('div', '', ann);
+    const selBox = el('div', 'try-sel', root); selBox.hidden = true;
+    const ro = el('span', 'readout', selBox);
+    const tip = el('div', 'try-tip', root);
+    tip.innerHTML = '<span>Drag over any part of this page.</span><button type="button">Cancel</button>';
+    tip.querySelector('button').addEventListener('click', endTry);
+    T = { root, ann, blurLayer, svg, top, selBox, ro, tip, bar: null, trigger, state: 'select', sel: null,
+          tool: 'arrow', color: COLORS.Red, items: [], num: 0, drag: null };
+    document.documentElement.style.overflow = 'hidden';
+    sel.classList.remove('on');
+    root.addEventListener('pointerdown', onDown);
+    root.addEventListener('pointermove', onMove);
+    root.addEventListener('pointerup', onUp);
+    root.addEventListener('pointercancel', onUp);
+    document.addEventListener('keydown', onKey, true);
+    tip.querySelector('button').focus({ preventScroll: true });
+    if (pointerEvent) { onDown(pointerEvent); }
+  }
+
+  function endTry() {
+    if (!T) return;
+    const trigger = T.trigger;
+    document.removeEventListener('keydown', onKey, true);
+    T.root.remove();
+    document.documentElement.style.overflow = '';
+    sel.classList.add('on');
+    T = null;
+    if (trigger) trigger.focus({ preventScroll: true });
+  }
+
+  function setSel(r) {
+    T.sel = r;
+    Object.assign(T.selBox.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+    T.selBox.hidden = false;
+    T.root.classList.remove('dim');
+    T.ro.textContent = `${Math.round(r.w * dpr)} × ${Math.round(r.h * dpr)}`;
+    const W = T.root.clientWidth, H = T.root.clientHeight;
+    T.ann.style.clipPath = `inset(${r.y}px ${W - r.x - r.w}px ${H - r.y - r.h}px ${r.x}px)`;
+    [...T.blurLayer.children].forEach(clipBlur);
+    if (T.bar) placeBar();
+  }
+
+  function clipBlur(b) {
+    const s = T.sel, x = parseFloat(b.style.left) || 0, y = parseFloat(b.style.top) || 0;
+    const w = parseFloat(b.style.width) || 0, h = parseFloat(b.style.height) || 0;
+    b.style.clipPath = `inset(${Math.max(0, s.y - y)}px ${Math.max(0, x + w - s.x - s.w)}px ${Math.max(0, y + h - s.y - s.h)}px ${Math.max(0, s.x - x)}px)`;
+  }
+  function rectFrom(a, b) {
+    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+  }
+  function inSel(p) { const s = T.sel; return s && p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + s.h; }
+  function clampToSel(p) { const s = T.sel; return { x: Math.max(s.x, Math.min(s.x + s.w, p.x)), y: Math.max(s.y, Math.min(s.y + s.h, p.y)) }; }
+
+  function onDown(ev) {
+    if (!T || ev.button > 0) return;
+    if (ev.target.closest && (ev.target.closest('.try-bar') || ev.target.closest('.try-tip') || ev.target.closest('.try-text'))) return;
+    const p = { x: ev.clientX, y: ev.clientY };
+    if (T.state === 'select') {
+      ev.preventDefault();
+      try { T.root.setPointerCapture(ev.pointerId); } catch (e) {}
+      T.drag = { start: p };
+      setSel({ x: p.x, y: p.y, w: 0, h: 0 });
+      return;
+    }
+    if (!inSel(p)) return;
+    ev.preventDefault();
+    try { T.root.setPointerCapture(ev.pointerId); } catch (e) {}
+    const c = T.color, tool = T.tool;
+    if (tool === 'num') {
+      T.num += 1;
+      const m = el('div', 'try-marker', T.top);
+      Object.assign(m.style, { left: p.x + 'px', top: p.y + 'px', background: c });
+      m.textContent = T.num;
+      T.items.push({ els: [m], num: true });
+      return;
+    }
+    if (tool === 'text') { addText(p); return; }
+    const d = { tool, start: p, pts: [p] };
+    if (tool === 'rect') d.node = svgEl('rect', { fill: 'none', stroke: c, 'stroke-width': 4, rx: 2 });
+    if (tool === 'crop') d.node = svgEl('rect', { fill: 'rgba(255,255,255,.12)', stroke: '#fff', 'stroke-width': 2, 'stroke-dasharray': '6 5' });
+    if (tool === 'arrow') {
+      d.node = svgEl('line', { stroke: c, 'stroke-width': 5, 'stroke-linecap': 'round' });
+      d.head = svgEl('path', { fill: c });
+    }
+    if (tool === 'pen' || tool === 'hl') {
+      d.node = svgEl('path', tool === 'pen'
+        ? { fill: 'none', stroke: c, 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
+        : { fill: 'none', stroke: c, 'stroke-width': 22, 'stroke-linecap': 'butt', 'stroke-linejoin': 'round', opacity: .4, style: 'mix-blend-mode:multiply' });
+    }
+    if (tool === 'blur') d.node = el('div', 'try-blur', T.blurLayer);
+    T.drag = d;
+    onMove(ev);
+  }
+
+  function onMove(ev) {
+    if (!T || !T.drag) return;
+    let p = { x: ev.clientX, y: ev.clientY };
+    const d = T.drag;
+    if (T.state === 'select') {
+      p = { x: Math.max(0, Math.min(innerWidth, p.x)), y: Math.max(0, Math.min(innerHeight, p.y)) };
+      setSel(rectFrom(d.start, p));
+      return;
+    }
+    p = clampToSel(p);
+    if (d.tool === 'rect' || d.tool === 'crop') {
+      let r = rectFrom(d.start, p);
+      if (ev.shiftKey && d.tool === 'rect') { const s = Math.max(r.w, r.h); r = { ...r, w: s, h: s }; }
+      Object.entries({ x: r.x, y: r.y, width: r.w, height: r.h }).forEach(([k, v]) => d.node.setAttribute(k, v));
+      d.rect = r;
+    } else if (d.tool === 'blur') {
+      const r = rectFrom(d.start, p);
+      Object.assign(d.node.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+      d.rect = r;
+    } else if (d.tool === 'arrow') {
+      const a = d.start, ang = Math.atan2(p.y - a.y, p.x - a.x), L = 18, W = 9;
+      const bx = p.x - Math.cos(ang) * L, by = p.y - Math.sin(ang) * L;
+      d.node.setAttribute('x1', a.x); d.node.setAttribute('y1', a.y);
+      d.node.setAttribute('x2', bx); d.node.setAttribute('y2', by);
+      d.head.setAttribute('d', `M${p.x} ${p.y}L${bx - Math.sin(ang) * W} ${by + Math.cos(ang) * W}L${bx + Math.sin(ang) * W} ${by - Math.cos(ang) * W}Z`);
+      d.len = Math.hypot(p.x - a.x, p.y - a.y);
+    } else {
+      if (ev.shiftKey) d.pts = [d.start, p]; else d.pts.push(p);
+      d.node.setAttribute('d', d.pts.map((q, i) => (i ? 'L' : 'M') + q.x + ' ' + q.y).join(''));
+      d.len = Math.hypot(p.x - d.start.x, p.y - d.start.y) + d.pts.length;
+    }
+  }
+
+  function onUp() {
+    if (!T || !T.drag) return;
+    const d = T.drag; T.drag = null;
+    if (T.state === 'select') {
+      if (T.sel.w < 16 || T.sel.h < 16) { T.selBox.hidden = true; T.root.classList.add('dim'); T.sel = null; return; }
+      enterEditing();
+      return;
+    }
+    const nodes = [d.node, d.head].filter(Boolean);
+    const tiny = d.rect ? (d.rect.w < 4 || d.rect.h < 4) : (d.len || 0) < 6;
+    if (tiny) { nodes.forEach(n => n.remove()); return; }
+    if (d.tool === 'crop') {
+      nodes.forEach(n => n.remove());
+      T.items.push({ crop: T.sel });
+      setSel(d.rect);
+      return;
+    }
+    T.items.push({ els: nodes });
+  }
+
+  function addText(p) {
+    const t = el('div', 'try-text', T.top);
+    t.contentEditable = 'true';
+    t.spellcheck = false;
+    Object.assign(t.style, { left: p.x + 'px', top: p.y + 'px', color: T.color });
+    T.items.push({ els: [t] });
+    t.focus({ preventScroll: true });
+    setTimeout(() => { if (document.activeElement !== t) t.focus({ preventScroll: true }); }, 0);
+    t.addEventListener('blur', () => {
+      if (!t.textContent.trim() && T) { t.remove(); T.items = T.items.filter(i => !(i.els && i.els[0] === t)); }
+    });
+  }
+
+  function undo() {
+    const it = T.items.pop();
+    if (!it) return;
+    if (it.crop) { setSel(it.crop); return; }
+    it.els.forEach(n => n.remove());
+    if (it.num) T.num -= 1;
+  }
+
+  function enterEditing() {
+    T.state = 'editing';
+    T.root.classList.add('editing');
+    T.tip.querySelector('span').textContent = 'Pick a tool and mark it up.';
+    T.tip.querySelector('button').textContent = 'Close';
+    const bar = el('div', 'try-bar', T.root);
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', 'Annotation tools');
+    TOOLS.forEach(([id, name, ic]) => {
+      const b = el('button', '', bar);
+      b.type = 'button'; b.dataset.tool = id; b.title = name;
+      b.setAttribute('aria-label', name);
+      b.setAttribute('aria-pressed', id === T.tool ? 'true' : 'false');
+      b.innerHTML = icon(ic);
+      b.addEventListener('click', () => {
+        T.tool = id;
+        $$('[data-tool]', bar).forEach(x => x.setAttribute('aria-pressed', x.dataset.tool === id ? 'true' : 'false'));
+      });
+    });
+    el('span', 'sep', bar);
+    Object.entries(COLORS).forEach(([name, hex]) => {
+      const b = el('button', 'sw', bar);
+      b.type = 'button'; b.title = name; b.dataset.color = hex;
+      b.setAttribute('aria-label', name);
+      b.setAttribute('aria-pressed', hex === T.color ? 'true' : 'false');
+      b.style.color = hex;
+      b.innerHTML = `<i style="background:${hex}"></i>`;
+      b.addEventListener('click', () => {
+        T.color = hex;
+        $$('.sw', bar).forEach(x => x.setAttribute('aria-pressed', x.dataset.color === hex ? 'true' : 'false'));
+      });
+    });
+    el('span', 'sep', bar);
+    const u = el('button', '', bar); u.type = 'button'; u.title = 'Undo'; u.setAttribute('aria-label', 'Undo'); u.innerHTML = icon('i-undo');
+    u.addEventListener('click', undo);
+    const done = el('button', 'done', bar); done.type = 'button'; done.textContent = 'Done';
+    done.addEventListener('click', finish);
+    T.bar = bar;
+    placeBar();
+    bar.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+  }
+
+  function placeBar() {
+    const s = T.sel, b = T.bar.getBoundingClientRect(), gap = 12;
+    let y = s.y + s.h + gap;
+    if (y + b.height > innerHeight - 8) y = s.y - gap - b.height;
+    if (y < 64) y = Math.min(innerHeight - b.height - 8, s.y + s.h - b.height - gap);
+    let x = s.x + s.w - b.width;
+    x = Math.max(8, Math.min(innerWidth - b.width - 8, x));
+    Object.assign(T.bar.style, { left: x + 'px', top: y + 'px' });
+  }
+
+  function finish() {
+    T.selBox.classList.remove('flash'); T.selBox.offsetWidth; T.selBox.classList.add('flash');
+    setTimeout(() => {
+      endTry();
+      showToast('That’s the flow. In Snappier, your marked-up capture would now be on the clipboard and in History.');
+    }, reduce ? 0 : 380);
+  }
+
+  let toastTimer;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('on'), 5000);
+  }
+
+  function onKey(ev) {
+    if (!T) return;
+    const typing = document.activeElement && document.activeElement.classList.contains('try-text');
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      if (typing) { document.activeElement.blur(); return; }
+      endTry();
+    } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z' && !typing && T.state === 'editing') {
+      ev.preventDefault(); undo();
+    } else if (ev.key === 'Enter' && !typing && T.state === 'editing' && !(document.activeElement && document.activeElement.closest('.try-bar'))) {
+      ev.preventDefault(); finish();
+    }
+  }
+
+  const tryBtn = $('#try-btn');
+  tryBtn.addEventListener('click', () => startTry(tryBtn));
+  // Dragging on the headline starts a Selection straight away.
+  title.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+    startTry(tryBtn, ev);
+  });
+  addEventListener('resize', () => { if (T && T.bar) placeBar(); });
+})();
+</script>
+</body>
+</html>
