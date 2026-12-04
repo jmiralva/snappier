@@ -6,7 +6,7 @@ No subscription, no account, no cloud, no analytics. Every capture lives as an o
 
 ## Features
 
-- **Capture** an area, a window, or a full screen with global shortcuts. Screenshots are saved at full Retina resolution, without the cursor, and window captures leave out the macOS window shadow.
+- **Capture** an area, a window, or a full screen with global shortcuts. Screenshots are saved at full Retina resolution, without the cursor, and windows keep their macOS drop shadow.
 - **Annotate** in a lightweight Editor: rectangles, arrows, pen, text, highlighter, numbered markers, blur, and crop, in six colors and three widths. Select, move, resize, or delete any annotation, and hold Shift for straight lines and squares.
 - **Copy and save in one keystroke:** `⌘C` or `Return` copies the result to the clipboard and saves it to the Library.
 - **Re-edit later:** annotations stay editable. Double-click a capture in History to pick up where you left off.
