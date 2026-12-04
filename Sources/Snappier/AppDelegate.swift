@@ -171,6 +171,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: updater?.checkForUpdates()
                 }
             },
+            // A real quit (unlike pkill), so Sparkle installs a downloaded update.
+            "quit": { _ in NSApp.terminate(nil) },
             "autoDeleteSweep": { [weak self] _ in self?.autoDeleter?.sweep() },
             "about": { [weak self] info in
                 self?.aboutController.open()
