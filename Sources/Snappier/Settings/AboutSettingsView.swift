@@ -6,6 +6,7 @@ import SwiftUI
 struct AboutSettingsView: View {
     static let website = URL(string: "https://jmiralva.github.io/snappier/")!
     static let repository = URL(string: "https://github.com/jmiralva/snappier")!
+    static let privacy = URL(string: "https://jmiralva.github.io/snappier/#privacy")!
 
     @ObservedObject var model: SettingsModel
 
@@ -45,6 +46,19 @@ struct AboutSettingsView: View {
                 HStack {
                     Button("Check for Updates…") { model.checkForUpdates() }
                         .disabled(!model.canCheckForUpdates)
+                    Spacer()
+                }
+            }
+
+            SettingsSection("Privacy", footer: "Counts how often Snappier is used and which capture types, never what you capture or search for.") {
+                SettingsRow("Share anonymous usage data") {
+                    Toggle("", isOn: $model.sharesUsageData)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                Divider()
+                HStack {
+                    Link("What's shared", destination: Self.privacy)
                     Spacer()
                 }
             }

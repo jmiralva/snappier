@@ -11,6 +11,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "1.10.0"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/aptabase/aptabase-swift", exact: "0.4.0"),
     ],
     targets: [
         .target(name: "SnappierCore"),
@@ -18,6 +19,7 @@ let package = Package(
             "SnappierCore",
             .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             .product(name: "Sparkle", package: "Sparkle"),
+            .product(name: "Aptabase", package: "aptabase-swift"),
         ]),
         .testTarget(name: "SnappierCoreTests", dependencies: ["SnappierCore"]),
     ],
