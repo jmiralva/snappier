@@ -494,25 +494,12 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
 <section class="block" id="local">
   <div class="wrap">
     <h2>Your captures stay on your Mac.</h2>
-    <p class="intro">Snappier has nothing to sign in to and nowhere to upload to. Your screenshots, recordings, and their text never leave your Mac.</p>
+    <p class="intro">Snappier has nothing to sign in to and nowhere to upload to.</p>
     <dl class="facts">
       <div><dt>Ordinary files</dt><dd>Screenshots are PNGs and recordings are MP4s, in <code>~/Pictures/Snappier</code> or a folder you pick.</dd></div>
       <div><dt>Text recognition on device</dt><dd>Search and text capture use Apple's Vision framework, running on your Mac.</dd></div>
       <div><dt>Tidies up after itself, if you want</dt><dd>Auto-delete moves old captures to the Trash after 1, 7, or 30 days, except the ones you keep.</dd></div>
       <div><dt>Out of your way</dt><dd>Lives in the menu bar, launches at login if you like, and stays out of the Dock.</dd></div>
-    </dl>
-  </div>
-</section>
-
-<section class="block" id="privacy">
-  <div class="wrap">
-    <h2>Anonymous counts, nothing more.</h2>
-    <p class="intro">To see roughly how many people use Snappier and which features they reach for, it sends anonymous usage counts to <a href="https://aptabase.com">Aptabase</a>, an open-source, privacy-first analytics service. It's on by default. Turn it off in Settings › About › Share anonymous usage data, and nothing is sent.</p>
-    <dl class="facts">
-      <div><dt>What's counted</dt><dd>Launches and installs, active days, each capture's type (screenshot, recording, or text) and how it was taken (area, window, or full screen), and whether History and its search were used.</dd></div>
-      <div><dt>What comes along</dt><dd>The Snappier and macOS versions, the system language, and the Mac model. Aptabase works out the country from the connection, then discards the IP address.</dd></div>
-      <div><dt>What's never sent</dt><dd>Your captures, their text, file names, what you search for, or who you are. Snappier keeps no id for you or your Mac, and Aptabase doesn't store IP addresses.</dd></div>
-      <div><dt>Check for yourself</dt><dd>Snappier is open source. Every event is listed in <a href="https://github.com/jmiralva/snappier/blob/main/Sources/SnappierCore/UsageEvent.swift"><code>UsageEvent.swift</code></a>.</dd></div>
     </dl>
   </div>
 </section>

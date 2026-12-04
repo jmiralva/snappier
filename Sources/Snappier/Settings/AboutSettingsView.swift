@@ -6,7 +6,7 @@ import SwiftUI
 struct AboutSettingsView: View {
     static let website = URL(string: "https://jmiralva.github.io/snappier/")!
     static let repository = URL(string: "https://github.com/jmiralva/snappier")!
-    static let privacy = URL(string: "https://jmiralva.github.io/snappier/#privacy")!
+    static let privacy = URL(string: "https://github.com/jmiralva/snappier#privacy")!
 
     @ObservedObject var model: SettingsModel
 
