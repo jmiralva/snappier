@@ -29,7 +29,7 @@
 	<key>SUFeedURL</key>
 	<string>https://github.com/jmiralva/snappier/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>SPARKLE_PUBLIC_KEY_PLACEHOLDER</string>
+	<string>14l9pUOf0zA4BG6GCam3F4+azZ0qoydUr/+lJCeERgE=</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Snappier records your microphone only when you turn the mic on for a recording.</string>
 </dict>
