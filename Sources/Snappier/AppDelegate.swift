@@ -12,7 +12,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var debugBridge: DebugBridge?
     private var settingsController: SettingsController?
     private var autoDeleter: AutoDeleter?
-    private let aboutController = AboutController()
     private let updater = Updater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -103,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.settingsController = settingsController
         statusItemController.onOpenSettings = { [weak settingsController] in settingsController?.open() }
-        statusItemController.onOpenAbout = { [weak self] in self?.aboutController.open() }
+        statusItemController.onOpenAbout = { [weak settingsController] in settingsController?.open(tab: .about) }
         statusItemController.onCheckForUpdates = { [weak updater] in updater?.checkForUpdates() }
         statusItemController.canCheckForUpdates = { [weak updater] in updater?.canCheckForUpdates ?? false }
         updater.onPendingUpdateChange = { [weak statusItemController] version in
@@ -174,11 +173,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A real quit (unlike pkill), so Sparkle installs a downloaded update.
             "quit": { _ in NSApp.terminate(nil) },
             "autoDeleteSweep": { [weak self] _ in self?.autoDeleter?.sweep() },
-            "about": { [weak self] info in
-                self?.aboutController.open()
-                if let x = info["x"].flatMap(Double.init), let y = info["y"].flatMap(Double.init) {
-                    self?.aboutController.debugMove(topLeft: NSPoint(x: x, y: y))
-                }
+            "about": { [weak settingsController] info in
+                settingsController?.open(tab: .about)
+                settingsController?.debugSet(info)
             },
         ])
         debugBridge?.startIfEnabled()

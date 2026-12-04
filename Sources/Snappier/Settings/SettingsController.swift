@@ -1,7 +1,9 @@
 import AVFoundation
 import AppKit
+import Combine
 import ServiceManagement
 import SnappierCore
+import Sparkle
 import SwiftUI
 
 /// The Settings window. A non-activating panel like History and the Editor,
@@ -25,7 +27,14 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     var isOpen: Bool { panel?.isVisible == true }
 
-    func open() {
+    /// Opens on the given tab, or the last one used. About is only
+    /// remembered when asked for: "Settings…" goes back to General.
+    func open(tab: SettingsTab? = nil) {
+        if let tab {
+            model.tab = tab
+        } else if model.tab == .about {
+            model.tab = .general
+        }
         model.refresh()
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -60,6 +69,9 @@ final class SettingsController: NSObject, NSWindowDelegate {
             height = measure.sizeThatFits(in: NSSize(width: width, height: 10_000)).height + SettingsView.chromeHeight
         case .shortcuts:
             height = SettingsView.shortcutsHeight
+        case .about:
+            let measure = NSHostingController(rootView: AboutSettingsView(model: model).frame(width: width - 2 * SettingsView.padding))
+            height = measure.sizeThatFits(in: NSSize(width: width, height: 10_000)).height + SettingsView.chromeHeight
         }
         let visible = panel.screen?.visibleFrame.height ?? 900
         let size = NSSize(width: width, height: min(max(height, SettingsView.minHeight), visible - 40))
@@ -209,6 +221,9 @@ final class SettingsModel: ObservableObject {
         didSet { if oldValue != autoDeleteCustom { onLayoutChange?() } }
     }
 
+    /// False while an update check runs, so the button can't start another.
+    @Published private(set) var canCheckForUpdates = true
+
     @Published var checksForUpdates = true {
         didSet { if updater.automaticallyChecksForUpdates != checksForUpdates { updater.automaticallyChecksForUpdates = checksForUpdates } }
     }
@@ -226,7 +241,14 @@ final class SettingsModel: ObservableObject {
         self.autoDeleter = autoDeleter
         self.updater = updater
         self.onLibraryFolderChange = onLibraryFolderChange
+        updater.updater.publisher(for: \.canCheckForUpdates)
+            .receive(on: DispatchQueue.main)
+            .assign(to: &$canCheckForUpdates)
         refresh()
+    }
+
+    func checkForUpdates() {
+        updater.checkForUpdates()
     }
 
     func refresh() {
@@ -350,7 +372,7 @@ final class SettingsModel: ObservableObject {
 }
 
 enum SettingsTab: String, CaseIterable {
-    case general, shortcuts
+    case general, shortcuts, about
 }
 
 struct SettingsView: View {
@@ -369,6 +391,7 @@ struct SettingsView: View {
             Picker("", selection: $model.tab) {
                 Text("General").tag(SettingsTab.general)
                 Text("Shortcuts").tag(SettingsTab.shortcuts)
+                Text("About").tag(SettingsTab.about)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -381,6 +404,11 @@ struct SettingsView: View {
                 .scrollBounceBehavior(.basedOnSize)
             case .shortcuts:
                 ShortcutsSettingsView(model: shortcuts)
+            case .about:
+                ScrollView {
+                    AboutSettingsView(model: model)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .padding(Self.padding)
@@ -431,12 +459,6 @@ struct GeneralSettingsView: View {
                 Divider()
                 SettingsRow("Play shutter sound") {
                     Toggle("", isOn: $model.shutterSound)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                }
-                Divider()
-                SettingsRow("Check for updates automatically") {
-                    Toggle("", isOn: $model.checksForUpdates)
                         .toggleStyle(.switch)
                         .labelsHidden()
                 }
