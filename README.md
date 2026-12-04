@@ -2,7 +2,7 @@
 
 A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. Select part of the screen, mark it up, copy it, move on.
 
-No subscription, no account, no cloud, no analytics. Every capture lives as an ordinary file in a folder on your Mac.
+No subscription, no account, no cloud, no analytics. Every capture lives as an ordinary file in a folder on your Mac. The only thing Snappier fetches from the internet is a small update feed from GitHub, once a day, and you can turn that off in Settings.
 
 ## Features
 
@@ -36,11 +36,13 @@ If you prefer Terminal, this does the same as step 4:
 xattr -d com.apple.quarantine /Applications/Snappier.app
 ```
 
-**Updating:** quit Snappier from its menu, download the new DMG, and drag Snappier to Applications again, choosing **Replace**. Your captures, settings, and Screen Recording permission are kept, because every release is signed with the same certificate.
+**Updating:** Snappier 1.0.2 and later update themselves. Once a day Snappier checks for a new version and asks before installing it; you can also choose **Check for Updates…** from its menu, or turn the daily check off in Settings. Every update is signed, and Snappier refuses one that isn't. Your captures, settings, and Screen Recording permission are kept.
+
+If you're on 1.0.1 or earlier, update by hand once: quit Snappier from its menu, download the new DMG, and drag Snappier to Applications again, choosing **Replace**.
 
 ## Using Snappier
 
-Click the menu bar icon to open History. Right-click it for Settings, About, Launch at login, and Quit.
+Click the menu bar icon to open History. Right-click it for About, Check for Updates, Settings, Launch at login, and Quit.
 
 ### Taking a Screenshot
 
@@ -135,7 +137,7 @@ Each Screenshot also has a hidden companion file next to it (`.Snappier … .png
 
 Settings has two tabs:
 
-- **General:** the Library folder, launch at login, the shutter sound, auto-delete, and the microphone used for Recordings.
+- **General:** the Library folder, launch at login, the shutter sound, automatic update checks, auto-delete, and the microphone used for Recordings.
 - **Shortcuts:** every shortcut, grouped as above. Global shortcuts need `⌘`, `⌥`, or `⌃` so they can't swallow ordinary typing. Snappier warns you when a key is already used by another action, by macOS, or by another app.
 
 Auto-delete is off by default. When it's on, it runs at launch and every hour, moves captures to the Trash (never deletes them outright), and only touches files Snappier created. It asks before moving captures that are already older than the period you pick.
@@ -169,16 +171,27 @@ Builds are signed with a self-signed certificate that lives only in your Keychai
 
    If the build stops because macOS doesn't trust the certificate yet, run the `security add-trusted-cert` command it prints (it asks for your password), then run `scripts/install.sh` again.
 
-To update, pull the latest changes and run `scripts/install.sh` again. Your captures and settings are kept.
+To update, pull the latest changes and run `scripts/install.sh` again. Your captures and settings are kept. Your own builds are offered new releases too, and installing one swaps in the downloaded build, which asks for Screen Recording again: turn off **Check for updates automatically** in Settings if you'd rather stay on your own builds.
 
 The scripts:
 
 - `scripts/setup-signing.sh`: creates the "Snappier Local Signing" certificate in your login Keychain. Safe to run again; it does nothing if the certificate exists. The certificate and its key never leave your Mac.
 - `scripts/build.sh`: builds a release version and signs `build/Snappier.app`.
 - `scripts/install.sh`: runs the build, replaces `/Applications/Snappier.app`, and launches it.
-- `scripts/package-dmg.sh`: runs the build and packages `build/Snappier.dmg` for a release, with a background that points from Snappier to Applications. It installs [dmgbuild](https://github.com/dmgbuild/dmgbuild) into a private Python environment under `build/` the first time. Set `SNAPPIER_SIGN_IDENTITY` to sign with a Developer ID, and `SNAPPIER_NOTARY_PROFILE` to a `notarytool` Keychain profile to notarize it.
+- `scripts/package-dmg.sh`: runs the build and packages `build/Snappier.dmg` for a release, with a background that points from Snappier to Applications. It installs [dmgbuild](https://github.com/dmgbuild/dmgbuild) into a private Python environment under `build/` the first time. Set `SNAPPIER_SIGN_IDENTITY` to sign with a Developer ID, and `SNAPPIER_NOTARY_PROFILE` to a `notarytool` Keychain profile to notarize it. It ends by writing `build/appcast.xml`, the update feed.
+- `scripts/make-appcast.sh`: writes the update feed for the DMG, signed with the release key (see [Releasing](#releasing)).
 
 Always run the installed app in `/Applications`. Running the binary from `.build` or with `swift run` makes macOS attribute Screen Recording to Terminal instead of Snappier.
+
+## Releasing
+
+Snappier updates itself with [Sparkle](https://sparkle-project.org). Installed copies read the feed at `https://github.com/jmiralva/snappier/releases/latest/download/appcast.xml`, so the newest GitHub release must carry an `appcast.xml` next to `Snappier.dmg`.
+
+1. Bump `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`. Sparkle compares `CFBundleVersion`, so it must go up every release.
+2. Run `scripts/package-dmg.sh` (optionally with `SNAPPIER_RELEASE_NOTES=notes.html`). It builds the DMG, then signs it for Sparkle and writes `build/appcast.xml`.
+3. Publish both files: `gh release create vX.Y.Z build/Snappier.dmg build/appcast.xml`.
+
+Signing for Sparkle uses an EdDSA private key in the release Mac's login Keychain (account `dev.snappier.app`); the matching public key is `SUPublicEDKey` in `Info.plist`. Snappier refuses updates that aren't signed with it, so the private key must be backed up: without it, installed copies can never update themselves again.
 
 ## Permissions
 

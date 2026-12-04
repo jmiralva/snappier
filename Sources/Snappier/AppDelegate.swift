@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsController: SettingsController?
     private var autoDeleter: AutoDeleter?
     private let aboutController = AboutController()
+    private let updater = Updater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -97,12 +98,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if historyController?.isOpen == true { historyController?.reload() }
         }
         self.autoDeleter = autoDeleter
-        let settingsController = SettingsController(autoDeleter: autoDeleter) { [weak self] folder in
+        let settingsController = SettingsController(autoDeleter: autoDeleter, updater: updater) { [weak self] folder in
             self?.libraryFolderDidChange(to: folder)
         }
         self.settingsController = settingsController
         statusItemController.onOpenSettings = { [weak settingsController] in settingsController?.open() }
         statusItemController.onOpenAbout = { [weak self] in self?.aboutController.open() }
+        statusItemController.onCheckForUpdates = { [weak updater] in updater?.checkForUpdates() }
+        statusItemController.canCheckForUpdates = { [weak updater] in updater?.canCheckForUpdates ?? false }
+        updater.onPendingUpdateChange = { [weak statusItemController] version in
+            statusItemController?.setPendingUpdate(version: version)
+        }
         statusItemController.onClick = { [weak self, weak historyController] in
             // While recording, the icon is a stop button.
             if let coordinator = self?.captureCoordinator, coordinator.isRecordingActive {
@@ -159,6 +165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             },
             "shortcuts": { [weak settingsController] info in settingsController?.debugShortcuts(info) },
+            "updates": { [weak updater] info in
+                switch info["action"] {
+                case "background": updater?.checkInBackground()
+                default: updater?.checkForUpdates()
+                }
+            },
             "autoDeleteSweep": { [weak self] _ in self?.autoDeleter?.sweep() },
             "about": { [weak self] info in
                 self?.aboutController.open()

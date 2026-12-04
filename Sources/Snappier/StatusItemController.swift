@@ -11,8 +11,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     var onClick: (@MainActor () -> Void)?
     var onOpenSettings: (@MainActor () -> Void)?
     var onOpenAbout: (@MainActor () -> Void)?
+    var onCheckForUpdates: (@MainActor () -> Void)?
+    /// Whether "Check for Updates…" is enabled (false while a check runs).
+    var canCheckForUpdates: (@MainActor () -> Bool)?
     private let menu = NSMenu()
     private let launchAtLoginItem: NSMenuItem
+    private var hasPendingUpdate = false
+    private let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -41,8 +46,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         settingsItem.target = self
         let aboutItem = NSMenuItem(title: "About Snappier", action: #selector(openAbout), keyEquivalent: "")
         aboutItem.target = self
+        updatesItem.target = self
         menu.delegate = self
+        menu.autoenablesItems = false
         menu.addItem(aboutItem)
+        menu.addItem(updatesItem)
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(launchAtLoginItem)
@@ -73,7 +81,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         statusItem.menu = nil
     }
 
+    /// A scheduled check found an update the person hasn't seen yet: the
+    /// menu offers it until they do.
+    func setPendingUpdate(version: String?) {
+        hasPendingUpdate = version != nil
+        updatesItem.title = version.map { "Update to Snappier \($0)…" } ?? "Check for Updates…"
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        updatesItem.isEnabled = hasPendingUpdate || canCheckForUpdates?() ?? true
         switch SMAppService.mainApp.status {
         case .enabled:
             launchAtLoginItem.title = "Launch at login"
@@ -90,6 +106,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func openSettings() { onOpenSettings?() }
 
     @objc private func openAbout() { onOpenAbout?() }
+
+    @objc private func checkForUpdates() { onCheckForUpdates?() }
 
     @objc private func toggleLaunchAtLogin() {
         if SMAppService.mainApp.status == .requiresApproval {

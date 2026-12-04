@@ -13,6 +13,13 @@
 # Keychain profile (create one with `xcrun notarytool store-credentials`), and
 # needs a Developer ID identity. Without it the DMG is not notarized and macOS
 # asks users to approve Snappier once in System Settings.
+#
+# It also writes build/appcast.xml (scripts/make-appcast.sh), the auto-update
+# feed. Publish a release with both files:
+#
+#     gh release create vX.Y.Z build/Snappier.dmg build/appcast.xml
+#
+# SNAPPIER_RELEASE_NOTES can name an HTML fragment for the update window.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -68,3 +75,7 @@ fi
 hdiutil verify -quiet "$DMG"
 echo "Packaged $DMG (Snappier $VERSION)"
 shasum -a 256 "$DMG"
+
+# The update feed signs the DMG as it is now, so it comes last: anything that
+# changes the DMG afterwards (signing, stapling) would break the signature.
+scripts/make-appcast.sh "${SNAPPIER_RELEASE_NOTES:-}"
