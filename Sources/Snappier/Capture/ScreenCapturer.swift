@@ -135,8 +135,8 @@ actor ScreenCapturer {
     }
 
     /// Captures one window live: the whole window even where others cover it,
-    /// with its drop shadow on a transparent margin, like the system window
-    /// screenshot. Always fetches fresh content, since windows come and go.
+    /// without its shadow, and with its rounded corners left transparent.
+    /// Always fetches fresh content, since windows come and go.
     func captureWindow(_ id: CGWindowID) async throws -> CapturedImage {
         let content = try await SCShareableContent.current
         guard let window = content.windows.first(where: { $0.windowID == id }) else {
@@ -144,20 +144,20 @@ actor ScreenCapturer {
         }
 
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        let scale = CGFloat(SCShareableContent.info(for: filter).pointPixelScale)
+        let info = SCShareableContent.info(for: filter)
+        let scale = CGFloat(info.pointPixelScale)
 
-        // Width and height are left at their defaults: the window plus the
-        // margin its shadow needs, at full pixel resolution.
-        let configuration = SCScreenshotConfiguration()
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int((info.contentRect.width * scale).rounded())
+        configuration.height = Int((info.contentRect.height * scale).rounded())
         configuration.showsCursor = false
-        configuration.ignoreShadows = false
-        configuration.dynamicRange = .sdr
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.shouldBeOpaque = false
 
-        let output = try await SCScreenshotManager.captureScreenshot(
+        let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter,
             configuration: configuration
         )
-        guard let image = output.sdrImage else { throw CaptureError.noImage }
         return CapturedImage(image: image, scale: scale, capturedAt: Date())
     }
 
