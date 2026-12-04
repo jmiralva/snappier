@@ -1,6 +1,15 @@
 {
-  "originHash" : "7e113ba15fdaa4a1f82ffa086914a73dd411871aa6d47664513721c9749e10fb",
+  "originHash" : "1c3f14dd0a626db63b0f63f1736e6ae918008376d1be49ca72f62574acc070d9",
   "pins" : [
+    {
+      "identity" : "aptabase-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/aptabase/aptabase-swift",
+      "state" : {
+        "revision" : "a1ee53e99478921cd166c40f59f2e41271032776",
+        "version" : "0.4.0"
+      }
+    },
     {
       "identity" : "keyboardshortcuts",
       "kind" : "remoteSourceControl",

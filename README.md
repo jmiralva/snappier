@@ -2,7 +2,7 @@
 
 A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. Select part of the screen, mark it up, copy it, move on.
 
-No subscription, no account, no cloud, no analytics. Every capture lives as an ordinary file in a folder on your Mac. The only thing Snappier fetches from the internet is a small update feed from GitHub, once a day, and you can turn that off in Settings.
+No subscription, no account, no cloud. Every capture lives as an ordinary file in a folder on your Mac. Snappier only talks to the internet for two things: a small update feed from GitHub, once a day, and anonymous usage counts (see [Privacy](#privacy)). You can turn both off in Settings.
 
 ## Features
 
@@ -135,10 +135,11 @@ Each Screenshot also has a hidden companion file next to it (`.Snappier … .png
 
 ### Settings
 
-Settings has two tabs:
+Settings has three tabs:
 
 - **General:** the Library folder, launch at login, the shutter sound, automatic update checks, auto-delete, and the microphone used for Recordings.
 - **Shortcuts:** every shortcut, grouped as above. Global shortcuts need `⌘`, `⌥`, or `⌃` so they can't swallow ordinary typing. Snappier warns you when a key is already used by another action, by macOS, or by another app.
+- **About:** the version, update checks, and the switch for anonymous usage data.
 
 Auto-delete is off by default. When it's on, it runs at launch and every hour, moves captures to the Trash (never deletes them outright), and only touches files Snappier created. It asks before moving captures that are already older than the period you pick.
 
@@ -198,7 +199,21 @@ Signing for Sparkle uses an EdDSA private key in the release Mac's login Keychai
 - **Screen Recording** (required): the first capture asks for it. Turn on Snappier in System Settings › Privacy & Security › Screen & System Audio Recording, then try again.
 - **Microphone** (optional): asked for the first time you record with the mic on. Snappier only listens while a Recording with the mic on is running.
 
-Text recognition runs on your Mac with Apple's Vision framework. Nothing is uploaded anywhere.
+Text recognition runs on your Mac with Apple's Vision framework. Your captures and their text are never uploaded anywhere.
+
+## Privacy
+
+To see roughly how many people use Snappier and which features they reach for, Snappier sends anonymous usage counts to [Aptabase](https://aptabase.com), an open-source, privacy-first analytics service. It's on by default, and you can turn it off in **Settings › About › Share anonymous usage data**. When it's off, nothing is sent.
+
+What's sent, and nothing more:
+
+- **Launches:** that Snappier started, and once per Mac, that it was installed.
+- **Active days:** the first capture or History visit of a day.
+- **Captures:** the type (screenshot, recording, or text) and how it was taken (area, window, or full screen).
+- **History:** that it was opened, and whether search was used during that visit.
+- **With every event:** the Snappier and macOS versions, the system language, the Mac model, and whether it's a debug build. Aptabase adds a random session id that resets after an hour of inactivity, and works out the country from the connection without storing the IP address.
+
+Never sent: your screenshots or recordings, their text, file names or folders, what you type in search, your name, email, or any id that follows you or your Mac. Snappier stores no identifier, and Aptabase doesn't store IP addresses. The code is in [`Analytics.swift`](Sources/Snappier/Analytics.swift) and [`UsageEvent.swift`](Sources/SnappierCore/UsageEvent.swift).
 
 ## Development
 

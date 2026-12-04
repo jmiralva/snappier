@@ -75,7 +75,7 @@ final class CaptureCoordinator {
 
     /// Captures the whole display under the cursor.
     func captureFullScreen() async {
-        await run {
+        let taken = await run {
             let displayID: CGDirectDisplayID
             if let underCursor = DisplayLocator.displayUnderCursor() {
                 displayID = underCursor
@@ -86,6 +86,7 @@ final class CaptureCoordinator {
             Log.capture.info("Capturing display \(displayID, privacy: .public)")
             return try await capturer.captureDisplay(displayID)
         }
+        if taken { Analytics.track(.capture(.screenshot, .fullScreen)) }
     }
 
     /// Freezes every display under the Overlay and captures the Selection,
@@ -95,13 +96,17 @@ final class CaptureCoordinator {
     func captureArea(startingAs kind: CaptureKind = .screenshot) async {
         guard !isRecordingActive || kind == .screenshot else { return await stopRecording() }
         var target: RecordTarget?
-        await run {
+        var mode = UsageEvent.CaptureMode.area
+        let taken = await run {
             switch try await selectArea(logName: "Area", startingAs: kind) {
-            case .image(let captured): return captured
+            case .image(let captured, let wholeDisplay):
+                if wholeDisplay { mode = .fullScreen }
+                return captured
             case .record(let recordTarget): target = recordTarget; return nil
             case nil: return nil
             }
         }
+        if taken { Analytics.track(.capture(.screenshot, mode)) }
         if let target { await record(target) }
     }
 
@@ -120,7 +125,8 @@ final class CaptureCoordinator {
     }
 
     enum AreaResult {
-        case image(CapturedImage)
+        /// `wholeDisplay`: `Space` took the whole display.
+        case image(CapturedImage, wholeDisplay: Bool)
         case record(RecordTarget)
     }
 
@@ -175,10 +181,10 @@ final class CaptureCoordinator {
             )
             Log.capture.info("Capturing a Selection of \(Int(pixels.width), privacy: .public)x\(Int(pixels.height), privacy: .public) px on display \(displayID, privacy: .public)")
             guard let cropped = frozen.captured.cropped(toPixels: pixels) else { throw StageError.cropFailed }
-            return .image(cropped)
+            return .image(cropped, wholeDisplay: false)
         case .wholeDisplay(let displayID):
             Log.capture.info("Capturing the whole display \(displayID, privacy: .public)")
-            return displays.first { $0.displayID == displayID }.map { .image($0.captured) }
+            return displays.first { $0.displayID == displayID }.map { .image($0.captured, wholeDisplay: true) }
         case .window, .cancelled:
             Log.capture.info("\(logName, privacy: .public) capture cancelled")
             return nil
@@ -188,7 +194,7 @@ final class CaptureCoordinator {
     /// Freezes every display under the Overlay, highlights the window under
     /// the cursor, and captures the clicked window live.
     func captureWindow() async {
-        await run {
+        let taken = await run {
             // Only windows ScreenCaptureKit can capture are offered for hover.
             // The fetch runs while the displays freeze.
             let capturer = self.capturer
@@ -225,6 +231,7 @@ final class CaptureCoordinator {
                 return nil
             }
         }
+        if taken { Analytics.track(.capture(.screenshot, .window)) }
     }
 
     /// Captures every display as it looks now, for the Overlay to show.
@@ -278,12 +285,15 @@ final class CaptureCoordinator {
     /// Text capture: select an area in the Overlay, and its text goes to the
     /// clipboard. Nothing is saved and no Editor opens.
     func captureText() async {
-        await run(stage: {
-            if case .image(let captured) = try await selectArea(logName: "Text") { return captured }
-            return nil
+        var mode = UsageEvent.CaptureMode.area
+        let taken = await run(stage: {
+            guard case .image(let captured, let wholeDisplay) = try await selectArea(logName: "Text") else { return nil }
+            if wholeDisplay { mode = .fullScreen }
+            return captured
         }, then: { [weak self] captured in
             await self?.copyText(from: captured)
         })
+        if taken { Analytics.track(.capture(.text, mode)) }
     }
 
     private func copyText(from captured: CapturedImage) async {
@@ -305,27 +315,30 @@ final class CaptureCoordinator {
     }
 
     /// The single entry for every capture mode. `stage` returns the captured
-    /// image, or `nil` when the user cancelled.
-    private func run(_ stage: @MainActor () async throws -> CapturedImage?) async {
+    /// image, or `nil` when the user cancelled. Returns true when an image
+    /// was captured and handed to `finish`.
+    @discardableResult
+    private func run(_ stage: @MainActor () async throws -> CapturedImage?) async -> Bool {
         await run(stage: stage, then: { [weak self] captured in await self?.finish(captured) })
     }
 
+    @discardableResult
     private func run(
         stage: @MainActor () async throws -> CapturedImage?,
         then finish: @MainActor (CapturedImage) async -> Void
-    ) async {
+    ) async -> Bool {
         guard !isCapturing else {
             Log.capture.info("Capture ignored: one is already in progress")
-            return
+            return false
         }
         isCapturing = true
         defer { isCapturing = false }
 
-        guard PermissionGate.ensureScreenRecording() else { return }
+        guard PermissionGate.ensureScreenRecording() else { return false }
 
         let captured: CapturedImage
         do {
-            guard let result = try await stage() else { return }
+            guard let result = try await stage() else { return false }
             captured = result
         } catch {
             Log.capture.error("Capture failed: \(error.localizedDescription, privacy: .public)")
@@ -334,10 +347,11 @@ final class CaptureCoordinator {
             } else {
                 showFailureAlert(title: "Couldn't take the screenshot", error: error)
             }
-            return
+            return false
         }
 
         await finish(captured)
+        return true
     }
 
     /// Plays the shutter and saves the Original right away, so nothing is
@@ -619,6 +633,7 @@ extension CaptureCoordinator {
         }
         recordingState = .recording(session, indicator, startedAt: startedAt, cap: cap)
         Log.capture.info("Recording started")
+        Analytics.track(.capture(.recording, target.localRect == nil ? .fullScreen : .area))
         if stopRequestedWhileStarting {
             stopRequestedWhileStarting = false
             Log.capture.info("Stopping the Recording asked for while it started")

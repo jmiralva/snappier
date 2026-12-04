@@ -44,6 +44,8 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     private var monitors: [Any] = []
     private var activationObserver: NSObjectProtocol?
     private var dayChangeObserver: NSObjectProtocol?
+    /// Search is counted at most once per visit (never what was typed).
+    private var searchCountedThisVisit = false
 
     init(library: Library, statusItem: NSStatusItem, indexer: TextIndexer, actions: Actions) {
         self.library = library
@@ -79,6 +81,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         self.panel = panel
         try? library.ensureFolderExists()
         searchField.stringValue = ""
+        searchCountedThisVisit = false
         updateShortcutHints()
         reload()
         position(panel)
@@ -89,6 +92,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
         watcher.start()
         installDismissMonitors()
         grid.refreshHoverFromMouse()
+        Analytics.track(.historyOpened)
         Log.history.info("History opened with \(self.grid.items.count, privacy: .public) Capture(s)")
     }
 
@@ -167,6 +171,13 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
 
     func controlTextDidChange(_ obj: Notification) {
         applyFilter()
+        countSearch()
+    }
+
+    private func countSearch() {
+        guard !searchCountedThisVisit, !query.isEmpty else { return }
+        searchCountedThisVisit = true
+        Analytics.track(.historySearched)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -497,6 +508,7 @@ final class HistoryController: NSObject, HistoryGridDelegate, NSSearchFieldDeleg
     func debugSearch(_ text: String) {
         searchField.stringValue = text
         applyFilter()
+        countSearch()
     }
 
     func logDebugState() {

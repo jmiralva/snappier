@@ -84,7 +84,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     /// For the debug bridge: lists the current values.
     func logDebugState() {
         model.refresh()
-        Log.app.info("Settings: autoDelete=\(self.model.autoDeleteOn, privacy: .public)/\(self.model.autoDeleteDays, privacy: .public) folder=\(self.model.libraryPath, privacy: .public) shutter=\(self.model.shutterSound, privacy: .public) updates=\(self.model.checksForUpdates, privacy: .public) login=\(self.model.launchAtLogin, privacy: .public) mic=\(self.model.microphoneID, privacy: .public) mics=\(self.model.microphones.map(\.name).joined(separator: "|"), privacy: .public)")
+        Log.app.info("Settings: autoDelete=\(self.model.autoDeleteOn, privacy: .public)/\(self.model.autoDeleteDays, privacy: .public) folder=\(self.model.libraryPath, privacy: .public) shutter=\(self.model.shutterSound, privacy: .public) updates=\(self.model.checksForUpdates, privacy: .public) usage=\(self.model.sharesUsageData, privacy: .public) login=\(self.model.launchAtLogin, privacy: .public) mic=\(self.model.microphoneID, privacy: .public) mics=\(self.model.microphones.map(\.name).joined(separator: "|"), privacy: .public)")
     }
 
     /// For the debug bridge: Settings › Shortcuts.
@@ -109,6 +109,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     func debugSet(_ info: [String: String]) {
         if let value = info["shutter"] { model.shutterSound = value == "1" }
         if let value = info["updates"] { model.checksForUpdates = value == "1" }
+        if let value = info["usage"] { model.sharesUsageData = value == "1" }
         if let path = info["folder"] { model.setLibraryFolder(path == "default" ? Library.defaultFolder : URL(fileURLWithPath: path)) }
         if let mic = info["mic"] { model.microphoneID = mic }
         if let tab = info["tab"].flatMap(SettingsTab.init(rawValue:)) { model.tab = tab }
@@ -232,6 +233,10 @@ final class SettingsModel: ObservableObject {
         didSet { preferences.playsShutterSound = shutterSound }
     }
 
+    @Published var sharesUsageData = true {
+        didSet { if oldValue != sharesUsageData { Analytics.setSharing(sharesUsageData) } }
+    }
+
     /// Empty means the system default.
     @Published var microphoneID = "" {
         didSet { preferences.microphoneID = microphoneID }
@@ -256,6 +261,7 @@ final class SettingsModel: ObservableObject {
         libraryPath = (folder.path as NSString).abbreviatingWithTildeInPath
         isDefaultFolder = preferences.isUsingDefaultLibraryFolder
         shutterSound = preferences.playsShutterSound
+        sharesUsageData = preferences.sharesUsageData
         checksForUpdates = updater.automaticallyChecksForUpdates
         launchAtLogin = LoginItem.isEnabled
         launchAtLoginNeedsApproval = SMAppService.mainApp.status == .requiresApproval

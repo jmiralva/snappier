@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // Before applyDefaultLoginItemOnce sets its flag on a first run.
+        Analytics.start(existingInstall: Self.ranBefore)
         if Bundle.main.url(forResource: "KeyboardShortcuts_KeyboardShortcuts", withExtension: "bundle") == nil {
             Log.app.error("KeyboardShortcuts resource bundle missing from Contents/Resources")
         }
@@ -225,6 +227,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func screenParametersDidChange(_ notification: Notification) {
         Log.capture.info("Screen parameters changed; invalidating shareable content")
         Task { [capturer] in await capturer.invalidateContent() }
+    }
+
+    /// Snappier has run on this Mac before: every version since 1.0.0 sets
+    /// one of these on its first run or first capture.
+    private static var ranBefore: Bool {
+        let defaults = UserDefaults.standard
+        return [didApplyDefaultLoginItemKey, "overlay.lastKind", Preferences.Key.libraryFolder]
+            .contains { defaults.object(forKey: $0) != nil }
     }
 
     /// Launch at login is on by default: turn it on the first time Snappier runs.

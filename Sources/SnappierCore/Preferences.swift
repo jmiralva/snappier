@@ -9,6 +9,7 @@ public struct Preferences: @unchecked Sendable {
         public static let microphoneID = "microphoneID"
         public static let autoDeleteEnabled = "autoDelete.enabled"
         public static let autoDeleteDays = "autoDelete.days"
+        public static let sharesUsageData = "analytics.enabled"
     }
 
     public let defaults: UserDefaults
@@ -57,6 +58,12 @@ public struct Preferences: @unchecked Sendable {
                 defaults.removeObject(forKey: Key.microphoneID)
             }
         }
+    }
+
+    /// Send anonymous usage counts (see Analytics). On by default.
+    public var sharesUsageData: Bool {
+        get { defaults.object(forKey: Key.sharesUsageData) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Key.sharesUsageData) }
     }
 
     /// Auto-delete old captures. Off by default.
