@@ -14,6 +14,7 @@ actor ScreenCapturer {
     enum CaptureError: LocalizedError {
         case displayNotFound(CGDirectDisplayID)
         case windowNotFound(CGWindowID)
+        case noImage
 
         var errorDescription: String? {
             switch self {
@@ -21,6 +22,8 @@ actor ScreenCapturer {
                 "No shareable display matches display ID \(id)."
             case .windowNotFound(let id):
                 "No shareable window matches window ID \(id)."
+            case .noImage:
+                "The screenshot came back without an image."
             }
         }
     }
@@ -206,15 +209,23 @@ actor ScreenCapturer {
         )
         let scale = CGFloat(SCShareableContent.info(for: filter).pointPixelScale)
 
-        let configuration = SCStreamConfiguration()
+        // `SCScreenshotConfiguration`, not `SCStreamConfiguration`: on macOS 27
+        // `captureImage` leaves out every window's shadow in a display capture,
+        // even with `ignoreShadowsDisplay` off, so a light window over another
+        // light window loses its edge. `captureScreenshot` keeps the shadows,
+        // matching the system screenshot.
+        let configuration = SCScreenshotConfiguration()
         configuration.width = Int((CGFloat(display.width) * scale).rounded())
         configuration.height = Int((CGFloat(display.height) * scale).rounded())
         configuration.showsCursor = false
+        configuration.ignoreShadows = false
+        configuration.dynamicRange = .sdr
 
-        let image = try await SCScreenshotManager.captureImage(
+        let output = try await SCScreenshotManager.captureScreenshot(
             contentFilter: filter,
             configuration: configuration
         )
+        guard let image = output.sdrImage else { throw CaptureError.noImage }
         return CapturedImage(image: image, scale: scale, capturedAt: Date())
     }
 }
