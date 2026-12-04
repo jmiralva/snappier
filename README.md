@@ -36,13 +36,13 @@ If you prefer Terminal, this does the same as step 4:
 xattr -d com.apple.quarantine /Applications/Snappier.app
 ```
 
-**Updating:** Snappier 1.0.2 and later update themselves. Once a day Snappier checks for a new version and asks before installing it; you can also choose **Check for Updates…** from its menu, or turn the daily check off in Settings. Every update is signed, and Snappier refuses one that isn't. Your captures, settings, and Screen Recording permission are kept.
+**Updating:** Snappier 1.0.2 and later update themselves. Once a day Snappier checks for a new version and asks before installing it; you can also choose **Check for Updates…** from its menu (right-click the menu bar icon) or in **Settings › About**, where you can also turn the daily check off. Every update is signed, and Snappier refuses one that isn't. Your captures, settings, and Screen Recording permission are kept.
 
 If you're on 1.0.1 or earlier, update by hand once: quit Snappier from its menu, download the new DMG, and drag Snappier to Applications again, choosing **Replace**.
 
 ## Using Snappier
 
-Click the menu bar icon to open History. Right-click it for About, Check for Updates, Settings, Launch at login, and Quit.
+Click the menu bar icon to open History. Right-click it for About, Check for Updates, Settings, Launch at login, and Quit. Settings has General, Shortcuts, and About tabs.
 
 ### Taking a Screenshot
 
