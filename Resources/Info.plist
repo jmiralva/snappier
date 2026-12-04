@@ -15,15 +15,21 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.1</string>
+	<string>1.0.2</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/jmiralva/snappier/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>14l9pUOf0zA4BG6GCam3F4+azZ0qoydUr/+lJCeERgE=</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Snappier records your microphone only when you turn the mic on for a recording.</string>
 </dict>

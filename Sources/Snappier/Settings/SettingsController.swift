@@ -12,8 +12,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private let model: SettingsModel
     private let shortcuts = ShortcutsModel()
 
-    init(autoDeleter: AutoDeleter, onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
-        let model = SettingsModel(autoDeleter: autoDeleter, onLibraryFolderChange: onLibraryFolderChange)
+    init(autoDeleter: AutoDeleter, updater: Updater, onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
+        let model = SettingsModel(autoDeleter: autoDeleter, updater: updater, onLibraryFolderChange: onLibraryFolderChange)
         self.model = model
         super.init()
         // Rows come and go (Use Default, the approval note): refit after each change.
@@ -72,7 +72,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     /// For the debug bridge: lists the current values.
     func logDebugState() {
         model.refresh()
-        Log.app.info("Settings: autoDelete=\(self.model.autoDeleteOn, privacy: .public)/\(self.model.autoDeleteDays, privacy: .public) folder=\(self.model.libraryPath, privacy: .public) shutter=\(self.model.shutterSound, privacy: .public) login=\(self.model.launchAtLogin, privacy: .public) mic=\(self.model.microphoneID, privacy: .public) mics=\(self.model.microphones.map(\.name).joined(separator: "|"), privacy: .public)")
+        Log.app.info("Settings: autoDelete=\(self.model.autoDeleteOn, privacy: .public)/\(self.model.autoDeleteDays, privacy: .public) folder=\(self.model.libraryPath, privacy: .public) shutter=\(self.model.shutterSound, privacy: .public) updates=\(self.model.checksForUpdates, privacy: .public) login=\(self.model.launchAtLogin, privacy: .public) mic=\(self.model.microphoneID, privacy: .public) mics=\(self.model.microphones.map(\.name).joined(separator: "|"), privacy: .public)")
     }
 
     /// For the debug bridge: Settings › Shortcuts.
@@ -96,6 +96,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     /// For the debug bridge: sets a value as if the control were used.
     func debugSet(_ info: [String: String]) {
         if let value = info["shutter"] { model.shutterSound = value == "1" }
+        if let value = info["updates"] { model.checksForUpdates = value == "1" }
         if let path = info["folder"] { model.setLibraryFolder(path == "default" ? Library.defaultFolder : URL(fileURLWithPath: path)) }
         if let mic = info["mic"] { model.microphoneID = mic }
         if let tab = info["tab"].flatMap(SettingsTab.init(rawValue:)) { model.tab = tab }
@@ -181,6 +182,7 @@ struct Microphone: Hashable, Identifiable {
 final class SettingsModel: ObservableObject {
     private let preferences = Preferences()
     private let autoDeleter: AutoDeleter
+    private let updater: Updater
     private let onLibraryFolderChange: @MainActor (URL) -> Void
 
     var onLayoutChange: (@MainActor () -> Void)?
@@ -207,6 +209,10 @@ final class SettingsModel: ObservableObject {
         didSet { if oldValue != autoDeleteCustom { onLayoutChange?() } }
     }
 
+    @Published var checksForUpdates = true {
+        didSet { if updater.automaticallyChecksForUpdates != checksForUpdates { updater.automaticallyChecksForUpdates = checksForUpdates } }
+    }
+
     @Published var shutterSound = true {
         didSet { preferences.playsShutterSound = shutterSound }
     }
@@ -216,8 +222,9 @@ final class SettingsModel: ObservableObject {
         didSet { preferences.microphoneID = microphoneID }
     }
 
-    init(autoDeleter: AutoDeleter, onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
+    init(autoDeleter: AutoDeleter, updater: Updater, onLibraryFolderChange: @escaping @MainActor (URL) -> Void) {
         self.autoDeleter = autoDeleter
+        self.updater = updater
         self.onLibraryFolderChange = onLibraryFolderChange
         refresh()
     }
@@ -227,6 +234,7 @@ final class SettingsModel: ObservableObject {
         libraryPath = (folder.path as NSString).abbreviatingWithTildeInPath
         isDefaultFolder = preferences.isUsingDefaultLibraryFolder
         shutterSound = preferences.playsShutterSound
+        checksForUpdates = updater.automaticallyChecksForUpdates
         launchAtLogin = LoginItem.isEnabled
         launchAtLoginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
         microphones = Self.availableMicrophones()
@@ -423,6 +431,12 @@ struct GeneralSettingsView: View {
                 Divider()
                 SettingsRow("Play shutter sound") {
                     Toggle("", isOn: $model.shutterSound)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                Divider()
+                SettingsRow("Check for updates automatically") {
+                    Toggle("", isOn: $model.checksForUpdates)
                         .toggleStyle(.switch)
                         .labelsHidden()
                 }
