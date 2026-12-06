@@ -1,10 +1,21 @@
 # Snappier
 
+<p align="center">
+  <img src="site/og-image.png" alt="Snappier: Select. Mark it up. Copy. Move on. Screenshots, recordings, and quick annotation in your menu bar." width="720">
+</p>
+
 A small, free macOS menu bar app for screenshots and short screen recordings, with quick annotation. Select part of the screen, mark it up, copy it, move on.
 
 No subscription, no account, no cloud. Every capture lives as an ordinary file in a folder on your Mac. Snappier only talks to the internet for two things: a small update feed from GitHub, once a day, and anonymous usage counts (see [Privacy](#privacy)). You can turn both off in Settings.
 
 ## Features
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/editor-dark.png">
+    <img src=".github/assets/editor-light.png" alt="The Snappier Editor marking up a screenshot of an invoice: numbered markers, a highlighted due date, a circled total, a blurred email address, and a red rectangle and arrow pointing at the Pay now button with the note Click here first." width="640">
+  </picture>
+</p>
 
 - **Capture** an area, a window, or a full screen with global shortcuts. Screenshots are saved at full Retina resolution, without the cursor, and window captures leave out the macOS window shadow.
 - **Annotate** in a lightweight Editor: rectangles, arrows, pen, text, highlighter, numbered markers, blur, and crop, in six colors and three widths. Select, move, resize, or delete any annotation, and hold Shift for straight lines and squares.
